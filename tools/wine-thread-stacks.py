@@ -8,10 +8,10 @@ side of its stack as module+offset pairs (game.exe+0x1234, dinput8.dll+0x9d1c
 signalled, so it cannot freeze or kill it. Reading another process's memory
 needs root, so run it with sudo.
 
-    sudo python3 wine-thread-stacks.py [-n SAMPLES] [-i SECONDS] [PID]
+    sudo python3 wine-thread-stacks.py [-n SAMPLES] [-i SECONDS] [-c NAME]
 
-Without PID it picks the process named GameThread (what Wine games show up
-as). The frames are candidates read off the stack, not an exact unwind:
+It picks the process named GameThread (what Wine games show up as), or
+NAME with -c. The frames are candidates read off the stack, not an exact unwind:
 stale return addresses can appear, the same frame showing up across samples
 is what counts.
 """
@@ -108,6 +108,33 @@ def windows_frames(mem, unix_sp, space):
     return found, m
 
 
+def show_thread(mem, space, tid, name, sc, limit):
+    if len(sc) < 9:
+        print(f'[{tid} {name}] {" ".join(sc) or "?"}')
+        return
+    nr, args, sp = sc[0], sc[1:7], int(sc[7], 16)
+    print(f'[{tid} {name}] syscall {nr} args {" ".join(args[:4])}')
+    found, m = windows_frames(mem, sp, space)
+    if not found:
+        print('    (no Windows-side stack found)')
+        return
+    # The frame highest on the stack is the system call the thread is
+    # certainly in. Lower ones are either system calls made from a callback
+    # inside it, or leftovers from one that has returned.
+    for k, (_, rip, rsp) in enumerate(reversed(found)):
+        if k:
+            print('    -- possibly newer, from a callback (may be stale) --')
+        print(f'    {space.code(rip)}')
+        t = space.find(rsp)
+        hi = t[1]
+        if t[0] == m[0] and rsp > sp:
+            # Windows code running on the same stack area: stop at the next
+            # saved frame so each chain is printed once.
+            hi = min([l for l, _, _ in found if l > rsp], default=hi)
+        for f in chain(mem, rsp, hi, space, limit):
+            print(f'    {f}')
+
+
 def sample(pid, limit):
     space = Space(pid)
     mem = os.open(f'/proc/{pid}/mem', os.O_RDONLY)
@@ -118,54 +145,34 @@ def sample(pid, limit):
                 sc = open(f'/proc/{pid}/task/{tid}/syscall').read().split()
             except OSError:
                 continue
-            if len(sc) < 9:
-                print(f'[{tid} {name}] {" ".join(sc) or "?"}')
-                continue
-            nr, args, sp = sc[0], sc[1:7], int(sc[7], 16)
-            print(f'[{tid} {name}] syscall {nr} args {" ".join(args[:4])}')
-            found, m = windows_frames(mem, sp, space)
-            if not found:
-                print('    (no Windows-side stack found)')
-                continue
-            # The frame highest on the stack is the system call the thread
-            # is certainly in. Lower ones are either system calls made from
-            # a callback inside it, or leftovers from one that has returned.
-            for k, (loc, rip, rsp) in enumerate(reversed(found)):
-                if k:
-                    print('    -- possibly newer, from a callback (may be stale) --')
-                print(f'    {space.code(rip)}')
-                t = space.find(rsp)
-                hi = t[1]
-                if t[0] == m[0] and rsp > sp:
-                    # Windows code running on the same stack area: stop at
-                    # the next saved frame so each chain is printed once.
-                    later = [l for l, _, _ in found if l > rsp]
-                    if later:
-                        hi = min(later)
-                for f in chain(mem, rsp, hi, space, limit):
-                    print(f'    {f}')
+            show_thread(mem, space, tid, name, sc, limit)
     finally:
         os.close(mem)
 
 
+def find_process(comm):
+    """The lowest PID whose name is comm. The PID always comes from /proc,
+    never from the command line."""
+    for p in sorted(int(x) for x in os.listdir('/proc') if x.isdigit()):
+        try:
+            if open(f'/proc/{p}/comm').read().strip() == comm:
+                return p
+        except OSError:
+            pass
+    return None
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
-    ap.add_argument('pid', nargs='?', type=int)
+    ap.add_argument('-c', default='GameThread', metavar='NAME',
+                    help='process name to look for (default GameThread)')
     ap.add_argument('-n', type=int, default=20, help='samples (default 20)')
     ap.add_argument('-i', type=float, default=0.25, help='seconds between samples')
     ap.add_argument('-d', type=int, default=24, help='frames per thread')
     a = ap.parse_args()
-    pid = a.pid
+    pid = find_process(a.c)
     if pid is None:
-        for p in sorted((int(x) for x in os.listdir('/proc') if x.isdigit())):
-            try:
-                if open(f'/proc/{p}/comm').read().strip() == 'GameThread':
-                    pid = p
-                    break
-            except OSError:
-                pass
-    if pid is None:
-        sys.exit('no process named GameThread; pass the PID')
+        sys.exit(f'no process named {a.c}; is the game running? (-c NAME for another name)')
     try:
         os.close(os.open(f'/proc/{pid}/mem', os.O_RDONLY))
     except PermissionError:
