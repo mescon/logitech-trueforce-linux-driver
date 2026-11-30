@@ -5,6 +5,16 @@ changes to the sysfs surface, minor versions add supported wheels or
 new attributes, patch versions are bug fixes and documentation. Pre-1.0
 the contract is "it works on RS50 and G Pro as listed here".
 
+## 0.43.4 - 2026-11-30
+
+**The Fedora package builds its kernel module again on a stock install.**
+The akmod listed `kernel-rpm-macros` as a build dependency. Nothing
+installs that package, and the module never used it, so on a Fedora
+without it the akmods service refused to build and the driver never
+loaded ([#154](../../issues/154), reported by hpfaz). The dependency is
+gone. Anyone who already worked around it by installing the package needs
+to do nothing.
+
 ## 0.43.3 - 2026-11-25
 
 **The G PRO PlayStation/PC route from 0.43.2 now reaches the wheel it was

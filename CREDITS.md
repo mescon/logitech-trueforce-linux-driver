@@ -158,6 +158,9 @@ the work to prove it.
   interfered with Logitech mice ([#7](../../issues/7),
   [#9](../../issues/9)). That is why the module is scoped to wheels and no
   longer shadows the in-tree driver for every other Logitech device.
+- **[hpfaz](https://github.com/hpfaz)** - the akmods log from a fresh
+  Fedora install that showed the package asking for a build dependency
+  nothing installs ([#154](../../issues/154)).
 - **[marvicdigital](https://github.com/marvicdigital)** and
   **[sugituber](https://github.com/sugituber)** - additional reports and
   confirmations.

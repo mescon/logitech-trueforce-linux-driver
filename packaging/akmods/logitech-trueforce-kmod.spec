@@ -32,7 +32,11 @@ URL:            https://github.com/mescon/logitech-trueforce-linux-driver
 Source0:        %{url}/archive/refs/tags/v%{upstream_ver}.tar.gz#/%{name}-%{upstream_ver}.tar.gz
 
 BuildRequires:  kmodtool
-BuildRequires:  gcc, make, kernel-rpm-macros
+# Only what the akmods package itself installs on a user's machine: every
+# line here is checked there on each rebuild, and nothing pulls in a
+# package that is merely listed. kernel-rpm-macros was listed and never
+# used, so a stock Fedora refused to build the module (issue #154).
+BuildRequires:  gcc, make
 
 # The userspace half's build dependencies, and ONLY when that half is
 # being built.

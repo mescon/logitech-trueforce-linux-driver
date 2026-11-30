@@ -23,7 +23,7 @@ and it loads and registers the `logitech-dd` driver.
   `logi-wheel-gui` (the graphical settings app with desktop entry and icon;
   requires `logi-wheel`), from the `userspace/logi-wheel` Rust workspace. This
   pulls `cargo`/`rust` into the build dependencies alongside
-  `gcc`/`make`/`kernel-rpm-macros`.
+  `gcc`/`make`.
 - `logi-wheel-gui` is GPL-3.0-or-later (the rest of the driver is
   GPL-2.0-only); each subpackage carries its own `License`. The GUI's
   Slint UI needs a windowing/rendering stack at runtime (Wayland/X11,
