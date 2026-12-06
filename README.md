@@ -148,6 +148,7 @@ lsusb | grep -i 046d
 | `c275`, `c276` | RS50 (both editions) | Everything: force feedback, the game's own TrueForce and simulated TrueForce, rev lights, every setting. The Xbox edition plugs in as `c275`. The driver switches it to `c276` automatically. After that it is the same wheel to everything here. Needs `usb_modeswitch` installed. |
 | `c272` | RS50 in compatibility mode, **or** a G PRO of either edition | Same as above. They share this id. Logi Wheel names which one it found. |
 | `c268` | G PRO Racing Wheel (PS/PC) | Same as above. The PS/PC edition has been seen with this id and with `c272`, so the id alone does not say which edition a G PRO is. Its name does. |
+| `c269` | G PRO Racing Wheel (PS/PC) with its platform set to PS5 | Nothing until the platform is changed. Set it to PC in the settings on the wheel's own display; the wheel then comes back as `c268`. |
 | `c266`, `c267` | G923 PlayStation edition | Force feedback (no other Linux driver gives this wheel any), simulated TrueForce, rev lights, and the core settings. |
 | `c26d`, `c26e` | G923 Xbox edition | Force feedback and TrueForce, both confirmed on a real unit. Rev lights are implemented and await an owner's confirmation in a game. Needs `usb_modeswitch` installed; see [G923 support](#g923-support). |
 

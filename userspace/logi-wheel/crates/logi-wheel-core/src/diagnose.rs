@@ -29,6 +29,11 @@ use crate::device::{is_g923_pid, DD_PIDS, G923_PIDS, LOGITECH_VID};
 /// the reporter of issue #65.
 const XBOX_CONSOLE_PIDS: &[(u16, &str)] = &[(0xc26d, "G923"), (0xc275, "RS50")];
 
+/// The G PRO PS/PC edition with its platform setting on PS5. Unlike the Xbox
+/// editions nothing here can switch it: the setting is changed on the wheel
+/// itself, after which it comes back as `c268`. Reported in issue #159.
+const GPRO_PS5_PLATFORM_PID: u16 = 0xc269;
+
 /// How much a finding blocks the wheel working.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Severity {
@@ -104,6 +109,19 @@ pub fn diagnose_in(sys: &Path, root: &Path) -> Vec<Finding> {
                     command: "logi-wheel-modeswitch".to_string(),
                     needs_root: true,
                 }),
+            });
+            return out;
+        }
+        if usb_pids(sys).contains(&GPRO_PS5_PLATFORM_PID) {
+            out.push(Finding {
+                severity: Severity::Blocking,
+                title: "Your G PRO is set to the PS5 platform".to_string(),
+                detail: "The PS/PC edition of the G PRO only works with a \
+                         computer while its platform setting is PC. Open the \
+                         settings on the wheel's own display, change the \
+                         platform from PS5 to PC, then press Retry."
+                    .to_string(),
+                fix: None,
             });
             return out;
         }
@@ -418,6 +436,21 @@ mod tests {
         // Nothing about modules or udev: with no wheel those are noise, and
         // telling someone their rules are missing while the wheel is in a
         // drawer is how diagnostics lose trust.
+        assert_eq!(out.len(), 1);
+    }
+
+    /// A G PRO left on its PS5 platform setting is on the bus under an id
+    /// nothing binds. "No wheel is plugged in" is false for it, and there is
+    /// no command to offer: the switch is on the wheel (#159).
+    #[test]
+    fn a_g_pro_on_the_ps5_platform_is_told_to_switch_to_pc() {
+        let f = Fixture::new("gpro-ps5");
+        f.usb(GPRO_PS5_PLATFORM_PID);
+        let out = diagnose_in(&f.sys(), &f.root());
+        let first = first_problem(&out).expect("a problem");
+        assert!(first.title.contains("PS5"), "{}", first.title);
+        assert!(first.detail.contains("PC"), "{}", first.detail);
+        assert!(first.fix.is_none());
         assert_eq!(out.len(), 1);
     }
 
