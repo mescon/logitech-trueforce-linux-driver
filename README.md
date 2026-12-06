@@ -608,6 +608,14 @@ to add a game yourself, are in [docs/LAUNCH_OPTIONS.md](docs/LAUNCH_OPTIONS.md).
   Only the engine layer is hardware-validated so far. If something feels
   wrong, turn that one layer down, and please say so in an issue.
 
+  The rev lights fill as one bar across the whole rev range by default.
+  `leds.mode=shift` in `tf-sim.conf` makes them work like shift lights
+  instead: dark until 80% of the redline, then filling to it. Move the
+  starting point with `leds.shift_start` (50 to 95, in percent of the
+  redline). The start is a share of the redline, not the car's own shift
+  point, which the telemetry does not carry. Restart `logi-tf-sim`, or
+  start the game again, after changing either.
+
   The base's screen can show the car while a session runs, from the same
   telemetry as the rev lights. Turn on the screen switch on the Setup page
   (`screen=1` in `tf-sim.conf`). It shows the gear and the speed by default.

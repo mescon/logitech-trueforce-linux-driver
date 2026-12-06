@@ -42,7 +42,9 @@ packets, then open an issue with the resulting file so support can be
 added.
 
 config: ~/.config/logi-wheel/tf-sim.conf (key=value)
-  enabled=0|1, intensity=0-100, leds=0|1, port.codemasters=, port.pcars=,
+  enabled=0|1, intensity=0-100, leds=0|1, leds.mode=bar|shift,
+  leds.shift_start=50-95 (percent of the redline where the shift mode's
+  lights begin; default 80), port.codemasters=, port.pcars=,
   port.beamng=, port.relay=, game.<id>.enabled=0|1, game.<id>.intensity=0-100,
   g923.ffb_invert=0|1 (G923 FFB-mirror sign, hardware-calibrated; default
   1/inverted, set 0 only if your unit pushes the wrong way)

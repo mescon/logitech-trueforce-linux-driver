@@ -249,13 +249,24 @@ want_texture=$(plan_get texture)
 # (LOGI_REV_MODE=shift in the bridge's environment, below). The app
 # persists the choice in launch.conf and states it in the plan.
 want_revleds=$(plan_get revleds)
+# The variable reaches the bridge by inheritance whatever the plan says,
+# so it is folded in here and the line below reports what will happen.
+[ "${LOGI_REV_MODE:-}" = "shift" ] && [ "${want_texture:-}" = "merge" ] && want_revleds=shift
+# Outside the texture merge the bridge does not run and logi-tf-sim owns
+# the rev lights, with its own setting. Printing "bar" there told a G923
+# owner that LOGI_REV_MODE=shift had been read and refused (#161).
+if [ "${want_texture:-}" = "merge" ]; then
+	revleds_note=${want_revleds:-bar}
+else
+	revleds_note="logi-tf-sim (leds.mode in tf-sim.conf)"
+fi
 # The tfsim default is 1 in BOTH places it is read (here and at the start
 # below), because a plan that states nothing means no plan was produced at
 # all, and an unidentified game still gets the daemon: it idles when nothing
 # is streaming, and withholding it would leave every UDP-telemetry title
 # unserved (`LaunchPlan::unknown`). This line said 0 while the code did 1,
 # so the log contradicted the behaviour for exactly those games.
-say "plan: wheel=$(plan_get wheel) game=$(plan_get game) hidraw=${want_hidraw:-unset} ffb=${want_ffb:-native} relay=${want_relay:-none} tfsim=${want_tfsim:-1} texture=${want_texture:-none} revleds=${want_revleds:-bar}"
+say "plan: wheel=$(plan_get wheel) game=$(plan_get game) hidraw=${want_hidraw:-unset} ffb=${want_ffb:-native} relay=${want_relay:-none} tfsim=${want_tfsim:-1} texture=${want_texture:-none} revleds=$revleds_note"
 
 # TrueForce in an SDK title needs the game to reach the wheel's raw HID
 # interface. Set here so nobody has to remember it, and NEVER guessed: on a

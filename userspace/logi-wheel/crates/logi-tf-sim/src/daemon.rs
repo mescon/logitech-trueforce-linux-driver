@@ -735,6 +735,15 @@ pub fn run(cfg: &Config) -> Result<()> {
     let tf_sock = bind(logi_wheel_core::tfstream::DEFAULT_PORT)?;
     install_signal_handlers()?;
 
+    // Said at start because the two mappings look alike at high revs and
+    // nothing else tells a user which one a running daemon picked up.
+    if let (true, crate::leds::RevMapping::Shift { start_pct }) = (cfg.leds, cfg.rev_mapping()) {
+        eprintln!(
+            "logi-tf-sim: rev display in shift mode: dark below {start_pct}% of the redline \
+             (leds.mode, leds.shift_start)"
+        );
+    }
+
     eprintln!(
         "logi-tf-sim: listening (codemasters/F1/WRC on udp/{}, pcars2/ams2 on udp/{}, \
          beamng on udp/{}, shared-memory relay on {}, captured TrueForce on udp/{})",
@@ -827,6 +836,7 @@ pub fn run(cfg: &Config) -> Result<()> {
                         && crate::leds::other_owner().is_none() =>
                     {
                         if let Some(leds) = RevLeds::discover() {
+                            let leds = leds.with_mapping(cfg.rev_mapping());
                             if wants_haptics(cfg, id) {
                                 eprintln!(
                                     "logi-tf-sim: rev display only ({id}): this game's own TrueForce \
@@ -887,7 +897,8 @@ pub fn run(cfg: &Config) -> Result<()> {
                                 (false, _, _) | (_, Some(_), _) => None,
                                 (true, None, Some(owner)) => RevLeds::discover_for(owner),
                                 (true, None, None) => RevLeds::discover(),
-                            };
+                            }
+                            .map(|l| l.with_mapping(cfg.rev_mapping()));
                             if let Some(owner) = &taken {
                                 eprintln!(
                                     "logi-tf-sim: leaving the rev display to {owner}, which is \
@@ -940,6 +951,7 @@ pub fn run(cfg: &Config) -> Result<()> {
                         {
                             match RevLeds::discover() {
                                 Some(leds) => {
+                                    let leds = leds.with_mapping(cfg.rev_mapping());
                                     eprintln!("logi-tf-sim: {why}");
                                     eprintln!(
                                         "logi-tf-sim: rev display only ({id}): this wheel takes no \

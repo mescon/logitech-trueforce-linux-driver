@@ -98,6 +98,47 @@ pub fn rev_level(rpm: f32, max_rpm: f32) -> u8 {
     (10.0 * rpm / max_rpm).round().clamp(0.0, 10.0) as u8
 }
 
+/// How the rev display maps rpm onto its lights.
+///
+/// `Shift` is the dashboard style: dark for most of the range, filling
+/// only near the redline. `logi-rpm-bridge` has the same two mappings for
+/// a direct-drive wheel in an SDK title, where the game supplies the car's
+/// own first-shift-light rpm. No telemetry this daemon reads carries that
+/// number, so here the band opens at a fixed share of the redline, set by
+/// the user (`leds.shift_start`). It is an approximation of the car's
+/// shift lights, not a copy of them (#161).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RevMapping {
+    /// The full bar: the first light as soon as the engine turns.
+    #[default]
+    Bar,
+    /// Dark below `start_pct` percent of the redline, then filling to it.
+    Shift { start_pct: u8 },
+}
+
+/// The lowest and highest `leds.shift_start` accepted, and its default.
+/// Below half the range it is no longer a shift indicator; above 95% the
+/// band is too narrow for ten steps to mean anything.
+pub const SHIFT_START_MIN: u8 = 50;
+pub const SHIFT_START_MAX: u8 = 95;
+pub const SHIFT_START_DEFAULT: u8 = 80;
+
+/// The level for the shift mapping: 0 below `start_pct` percent of
+/// `max_rpm`, 1 exactly there, 10 at `max_rpm`. The same staircase as
+/// `logi-rpm-bridge`'s shift mode, with the band's start computed instead
+/// of read from the game.
+pub fn shift_level(rpm: f32, max_rpm: f32, start_pct: u8) -> u8 {
+    if max_rpm.is_nan() || max_rpm <= 0.0 || rpm.is_nan() {
+        return 0;
+    }
+    let pct = start_pct.clamp(SHIFT_START_MIN, SHIFT_START_MAX);
+    let base = max_rpm * f32::from(pct) / 100.0;
+    if rpm < base {
+        return 0;
+    }
+    (1.0 + (9.0 * (rpm - base) / (max_rpm - base)).floor()).clamp(1.0, 10.0) as u8
+}
+
 /// How many of the 5 LED pairs are lit for `level` (0-10): `round(level /
 /// 2)`, computed as `level.div_ceil(2)` (equivalent to
 /// round-half-away-from-zero, the same convention [`rev_level`] itself
@@ -210,6 +251,8 @@ pub struct RevLeds {
     /// Cleared as soon as the limiter disengages, so the next one starts
     /// lit rather than wherever a free-running clock happened to be.
     pit_flash_since: Option<Instant>,
+    /// Which mapping turns rpm into a level; see [`RevMapping`].
+    mapping: RevMapping,
     /// Whether a failed write has already been reported. The display is
     /// driven at up to 60 Hz, so the complaint is made once and then the
     /// daemon stops talking about it.
@@ -286,6 +329,7 @@ impl RevLeds {
             last_level: None,
             last_write: None,
             pit_flash_since: None,
+            mapping: RevMapping::Bar,
             warned: false,
         }
     }
@@ -299,8 +343,15 @@ impl RevLeds {
             last_level: None,
             last_write: None,
             pit_flash_since: None,
+            mapping: RevMapping::Bar,
             warned: false,
         }
+    }
+
+    /// The same display with `mapping` in place of the default full bar.
+    pub fn with_mapping(mut self, mapping: RevMapping) -> RevLeds {
+        self.mapping = mapping;
+        self
     }
 
     /// Feed one telemetry sample at time `now` (injected so tests control
@@ -314,7 +365,10 @@ impl RevLeds {
             pit_flash_level(now.duration_since(since))
         } else {
             self.pit_flash_since = None;
-            rev_level(rpm, max_rpm)
+            match self.mapping {
+                RevMapping::Bar => rev_level(rpm, max_rpm),
+                RevMapping::Shift { start_pct } => shift_level(rpm, max_rpm, start_pct),
+            }
         };
         if self.last_level == Some(level) {
             return;
@@ -604,6 +658,48 @@ mod tests {
         assert_eq!(rev_level(440.0, 8000.0), 1, "rounds up above half a step");
         assert_eq!(rev_level(9000.0, 8000.0), 10, "over-rev clamps");
         assert_eq!(rev_level(-100.0, 8000.0), 0, "negative rpm clamps");
+    }
+
+    #[test]
+    fn shift_level_is_dark_below_the_start_and_full_at_the_redline() {
+        assert_eq!(shift_level(0.0, 8000.0, 80), 0);
+        assert_eq!(shift_level(6399.0, 8000.0, 80), 0, "just under the start");
+        assert_eq!(shift_level(6400.0, 8000.0, 80), 1, "level 1 exactly at the start");
+        assert_eq!(shift_level(7200.0, 8000.0, 80), 5, "halfway through the band");
+        assert_eq!(shift_level(8000.0, 8000.0, 80), 10);
+        assert_eq!(shift_level(9000.0, 8000.0, 80), 10, "over-rev clamps");
+        // The start moves with the setting.
+        assert_eq!(shift_level(5000.0, 8000.0, 60), 1);
+        assert_eq!(shift_level(5000.0, 8000.0, 90), 0);
+    }
+
+    #[test]
+    fn shift_level_guards_bad_input() {
+        assert_eq!(shift_level(5000.0, 0.0, 80), 0);
+        assert_eq!(shift_level(5000.0, f32::NAN, 80), 0);
+        assert_eq!(shift_level(f32::NAN, 8000.0, 80), 0);
+        // An out-of-range setting is pulled into range, never trusted: 100
+        // would make the band zero wide and divide by zero.
+        assert_eq!(shift_level(8000.0, 8000.0, 100), 10);
+        assert_eq!(shift_level(7000.0, 8000.0, 100), 0, "treated as 95");
+        assert_eq!(shift_level(4100.0, 8000.0, 0), 1, "treated as 50");
+    }
+
+    /// The G923's five lights under the shift mapping: none below the
+    /// start, the outer pair exactly at it, all five at the redline.
+    #[test]
+    fn the_shift_mapping_drives_the_display() {
+        let dir = tempdir();
+        let attr = dir.join(ATTR);
+        fs::write(&attr, "").unwrap();
+        let mut leds = RevLeds::at(attr.clone()).with_mapping(RevMapping::Shift { start_pct: 80 });
+        let t0 = Instant::now();
+        leds.update(4000.0, 8000.0, false, t0);
+        assert_eq!(read(&attr), "0", "half the rev range is dark, where the bar shows 5");
+        leds.update(6400.0, 8000.0, false, t0 + Duration::from_secs(1));
+        assert_eq!(read(&attr), "1");
+        leds.update(8000.0, 8000.0, false, t0 + Duration::from_secs(2));
+        assert_eq!(read(&attr), "10");
     }
 
     #[test]
