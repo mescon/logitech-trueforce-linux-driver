@@ -112,6 +112,13 @@ pub struct Config {
     /// Whether the daemon also drives the wheel's rev display
     /// (`wheel_rev_level`) from telemetry RPM while streaming.
     pub leds: bool,
+    /// How the rev display maps rpm onto its lights: the full bar, or
+    /// the shift-light style that stays dark until `leds.shift_start`
+    /// percent of the redline. See [`crate::leds::RevMapping`].
+    pub leds_shift: bool,
+    /// Where the shift mapping's band opens, in percent of the redline
+    /// (50-95). Only read while `leds_shift` is set.
+    pub leds_shift_start: u8,
     /// Whether the haptic layers beyond the engine note are mixed in.
     ///
     /// Off is the pre-effects behaviour: engine only. It exists because the
@@ -203,6 +210,8 @@ impl Default for Config {
             effects: true,
             effect_gains: crate::effects::EffectGains::default(),
             leds: true,
+            leds_shift: false,
+            leds_shift_start: crate::leds::SHIFT_START_DEFAULT,
             codemasters_port: codemasters::DEFAULT_PORT,
             pcars_port: pcars::DEFAULT_PORT,
             beamng_port: beamng::DEFAULT_PORT,
@@ -375,6 +384,18 @@ fn apply_line(cfg: &mut Config, key: &str, raw: &str) -> bool {
             let Some(v) = parse_bool(raw) else { return false };
             cfg.leds = v;
         }
+        "leds.mode" => match raw.trim() {
+            "bar" => cfg.leds_shift = false,
+            "shift" => cfg.leds_shift = true,
+            _ => return false,
+        },
+        "leds.shift_start" => {
+            let range = crate::leds::SHIFT_START_MIN..=crate::leds::SHIFT_START_MAX;
+            let Some(v) = raw.trim().parse::<u8>().ok().filter(|v| range.contains(v)) else {
+                return false;
+            };
+            cfg.leds_shift_start = v;
+        }
         "port.codemasters" => {
             let Ok(v) = raw.parse::<u16>() else { return false };
             cfg.codemasters_port = v;
@@ -452,6 +473,15 @@ fn apply_line(cfg: &mut Config, key: &str, raw: &str) -> bool {
 
 impl Config {
     /// Load from [`default_path`]; a missing file is the default config.
+    /// The rev display mapping these settings ask for.
+    pub fn rev_mapping(&self) -> crate::leds::RevMapping {
+        if self.leds_shift {
+            crate::leds::RevMapping::Shift { start_pct: self.leds_shift_start }
+        } else {
+            crate::leds::RevMapping::Bar
+        }
+    }
+
     pub fn load() -> Config {
         Config::load_from(&default_path())
     }
@@ -509,6 +539,8 @@ impl Config {
         out.push_str(&format!("pitch={}\n", self.pitch_pct));
         out.push_str(&format!("cylinders={}\n", self.cylinders));
         out.push_str(&format!("leds={}\n", u8::from(self.leds)));
+        out.push_str(&format!("leds.mode={}\n", if self.leds_shift { "shift" } else { "bar" }));
+        out.push_str(&format!("leds.shift_start={}\n", self.leds_shift_start));
         out.push_str(&format!("screen={}\n", u8::from(self.screen)));
         out.push_str(&format!("screen.template={}\n", self.screen_template));
         out.push_str(&format!("port.codemasters={}\n", self.codemasters_port));
@@ -599,6 +631,8 @@ mod tests {
             // happens to pick the default value cannot see that.
             cylinders: 8,
             leds: false,
+            leds_shift: true,
+            leds_shift_start: 70,
             effects: false,
             // Non-default on purpose: a round trip that lands on the default
             // cannot see a field the writer forgot.
@@ -621,6 +655,8 @@ mod tests {
         let text = fs::read_to_string(&path).unwrap();
         assert!(text.starts_with(FILE_HEADER));
         assert!(text.contains("leds=0\n"));
+        assert!(text.contains("leds.mode=shift\n"));
+        assert!(text.contains("leds.shift_start=70\n"));
         assert!(text.contains("port.relay=20781\n"));
         assert!(text.contains("g923.ffb_invert=1\n"));
         assert!(text.contains("game.dirt-rally-2.intensity=80\n"));
@@ -840,5 +876,31 @@ mod tests {
             "intensity=55\n",
             "the original survives the failed migration"
         );
+    }
+
+    /// The rev display's mapping: the bar unless the file says shift, and
+    /// a start outside 50-95 or a misspelt mode keeps what was there.
+    #[test]
+    fn the_rev_mapping_keys_parse_and_reject_nonsense() {
+        use crate::leds::RevMapping;
+        let dir = std::env::temp_dir().join(format!("logi-tf-sim-revmap-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("tf-sim.conf");
+
+        assert_eq!(Config::default().rev_mapping(), RevMapping::Bar);
+
+        fs::write(&path, "leds.mode=shift\n").unwrap();
+        assert_eq!(Config::load_from(&path).rev_mapping(), RevMapping::Shift { start_pct: 80 });
+
+        fs::write(&path, "leds.mode=shift\nleds.shift_start=65\n").unwrap();
+        assert_eq!(Config::load_from(&path).rev_mapping(), RevMapping::Shift { start_pct: 65 });
+
+        fs::write(&path, "leds.mode=shift\nleds.shift_start=100\nleds.mode=dash\n").unwrap();
+        assert_eq!(Config::load_from(&path).rev_mapping(), RevMapping::Shift { start_pct: 80 });
+
+        // A start with no mode changes nothing visible.
+        fs::write(&path, "leds.shift_start=65\n").unwrap();
+        assert_eq!(Config::load_from(&path).rev_mapping(), RevMapping::Bar);
+        fs::remove_dir_all(&dir).ok();
     }
 }
