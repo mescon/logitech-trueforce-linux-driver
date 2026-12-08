@@ -256,6 +256,19 @@ export component Setup inherits Rectangle {
     in property <bool> tf-enabled: false;
     in property <int> tf-intensity: 30;
     in property <int> tf-pitch: 35;
+    // The rev lights under logi-tf-sim: on/off, bar or shift lights, and
+    // the shift lights' three percentages of the redline (flash 0 = never).
+    in property <bool> tf-leds: true;
+    in property <bool> tf-leds-shift: false;
+    in property <int> tf-shift-start: 80;
+    in property <int> tf-shift-end: 100;
+    in property <int> tf-shift-flash: 0;
+    // What the rev-light rows fold on, and the flash point kept while the
+    // flash is switched off (96 when the file never set one).
+    property <bool> rev-leds-on: root.tf-leds;
+    property <bool> rev-shift-on: root.tf-leds-shift;
+    property <bool> rev-flash-on: root.tf-shift-flash > 0;
+    property <int> rev-flash-at: root.tf-shift-flash > 0 ? root.tf-shift-flash : 96;
     // The effects layer: master switch plus one row per haptic layer.
     in property <bool> tf-effects: true;
     // The base's screen as a dashboard: switch and template from
@@ -331,6 +344,11 @@ export component Setup inherits Rectangle {
     callback tf-set-enabled(bool);
     callback tf-set-intensity(int);
     callback tf-set-pitch(int);
+    callback tf-set-leds(bool);
+    callback tf-set-leds-shift(bool);
+    callback tf-set-shift-start(int);
+    callback tf-set-shift-end(int);
+    callback tf-set-shift-flash(int);
     callback tf-set-screen(bool);
     callback tf-set-screen-template(string);
     callback tf-set-effects(bool);
@@ -935,8 +953,122 @@ export component Setup inherits Rectangle {
                         wrap: word-wrap;
                     }
 
+                    // The rev lights. What folds away follows the local
+                    // rev-*-on state, which the switches write: Rust pushes
+                    // the tf-* properties once at startup and never again.
+                    Rectangle { height: 4px; }
+                    Switch {
+                        text: "Rev lights follow the engine";
+                        checked: root.tf-leds;
+                        toggled => {
+                            root.rev-leds-on = self.checked;
+                            root.tf-set-leds(self.checked);
+                        }
+                    }
+                    if root.rev-leds-on: Switch {
+                        text: "Work as shift lights (dark until near the redline)";
+                        checked: root.rev-shift-on;
+                        toggled => {
+                            root.rev-shift-on = self.checked;
+                            root.tf-set-leds-shift(self.checked);
+                        }
+                    }
+                    if root.rev-leds-on && root.rev-shift-on: HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            width: 70px;
+                            text: "First light";
+                            font-size: 12px;
+                            vertical-alignment: center;
+                            color: Theme.text-color;
+                        }
+                        shift-start-slider := Slider {
+                            horizontal-stretch: 1;
+                            minimum: 50;
+                            maximum: 95;
+                            value: root.tf-shift-start;
+                            released(v) => { root.tf-set-shift-start(round(v)); }
+                        }
+                        Text {
+                            width: 36px;
+                            text: round(shift-start-slider.value) + "%";
+                            font-size: 12px;
+                            vertical-alignment: center;
+                            horizontal-alignment: right;
+                            color: Theme.muted-text-color;
+                        }
+                    }
+                    if root.rev-leds-on && root.rev-shift-on: HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            width: 70px;
+                            text: "All lit";
+                            font-size: 12px;
+                            vertical-alignment: center;
+                            color: Theme.text-color;
+                        }
+                        shift-end-slider := Slider {
+                            horizontal-stretch: 1;
+                            minimum: 51;
+                            maximum: 100;
+                            value: root.tf-shift-end;
+                            released(v) => { root.tf-set-shift-end(round(v)); }
+                        }
+                        Text {
+                            width: 36px;
+                            text: round(shift-end-slider.value) + "%";
+                            font-size: 12px;
+                            vertical-alignment: center;
+                            horizontal-alignment: right;
+                            color: Theme.muted-text-color;
+                        }
+                    }
+                    if root.rev-leds-on && root.rev-shift-on: Switch {
+                        text: "Flash all lights at the top";
+                        checked: root.rev-flash-on;
+                        toggled => {
+                            root.rev-flash-on = self.checked;
+                            root.tf-set-shift-flash(self.checked ? root.rev-flash-at : 0);
+                        }
+                    }
+                    if root.rev-leds-on && root.rev-shift-on && root.rev-flash-on: HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            width: 70px;
+                            text: "Flash from";
+                            font-size: 12px;
+                            vertical-alignment: center;
+                            color: Theme.text-color;
+                        }
+                        flash-slider := Slider {
+                            horizontal-stretch: 1;
+                            minimum: 51;
+                            maximum: 100;
+                            value: root.rev-flash-at;
+                            released(v) => {
+                                root.rev-flash-at = round(v);
+                                root.tf-set-shift-flash(round(v));
+                            }
+                        }
+                        Text {
+                            width: 36px;
+                            text: round(flash-slider.value) + "%";
+                            font-size: 12px;
+                            vertical-alignment: center;
+                            horizontal-alignment: right;
+                            color: Theme.muted-text-color;
+                        }
+                    }
+                    if root.rev-leds-on && root.rev-shift-on: Text {
+                        text: "Each value is a percentage of the redline: where the first light comes on, where all of them are lit, and where they start to flash. Keep \"All lit\" above \"First light\". This applies wherever the background service drives the lights: any G923, and games that send UDP telemetry. Start the game again after a change.";
+                        font-size: 11px;
+                        color: Theme.muted-text-color;
+                        wrap: word-wrap;
+                    }
+
                     // The screen. Same telemetry as the rev lights, one
                     // template, written by the daemon while a session runs.
+                    Rectangle { height: 4px; }
                     Switch {
                         text: "Show the car on the base's screen";
                         checked: root.tf-screen;

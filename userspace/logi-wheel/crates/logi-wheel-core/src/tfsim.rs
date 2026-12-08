@@ -285,6 +285,16 @@ impl WheelChoice {
         [WheelChoice::Auto, WheelChoice::DirectDrive, WheelChoice::G923];
 }
 
+/// Where the shift lights begin, in percent of the redline. Mirrors the
+/// daemon's `leds::SHIFT_START_*` (the crates cannot link; the daemon's
+/// `frontend_compat` test pins the two against each other).
+pub const SHIFT_START_RANGE: std::ops::RangeInclusive<u8> = 50..=95;
+pub const DEFAULT_SHIFT_START: u8 = 80;
+/// Where the shift lights are full, and from where they flash (a flash
+/// of 0 means never).
+pub const SHIFT_END_RANGE: std::ops::RangeInclusive<u8> = 51..=100;
+pub const DEFAULT_SHIFT_END: u8 = 100;
+
 /// The keys of tf-sim's configuration the front-ends edit. The `port.*`
 /// keys are intentionally absent: the front-ends never touch them, and
 /// [`write_key_in`] preserves them (and anything else) on every write.
@@ -301,6 +311,18 @@ pub struct Config {
     /// Whether the daemon also drives the wheel's rev display
     /// (`wheel_rev_level`) from telemetry RPM while streaming.
     pub leds: bool,
+    /// Whether the rev display works like shift lights (dark for most of
+    /// the rev range, filling near the top) instead of one full bar.
+    pub leds_shift: bool,
+    /// Shift lights: the first light comes on at this percentage of the
+    /// redline ([`SHIFT_START_RANGE`]).
+    pub leds_shift_start: u8,
+    /// Shift lights: all lights are on from this percentage of the
+    /// redline ([`SHIFT_END_RANGE`]).
+    pub leds_shift_end: u8,
+    /// Shift lights: all lights flash from this percentage of the redline
+    /// ([`SHIFT_END_RANGE`]); 0 never flashes.
+    pub leds_shift_flash: u8,
     /// Drive the base's screen from telemetry while a session runs.
     pub screen: bool,
     /// The `wheel_oled` frame template with telemetry placeholders.
@@ -321,6 +343,10 @@ impl Default for Config {
             wheel: WheelChoice::default(),
             pitch_pct: DEFAULT_PITCH,
             leds: true,
+            leds_shift: false,
+            leds_shift_start: DEFAULT_SHIFT_START,
+            leds_shift_end: DEFAULT_SHIFT_END,
+            leds_shift_flash: 0,
             screen: false,
             screen_template: DEFAULT_SCREEN_TEMPLATE.to_string(),
             effects: true,
@@ -453,6 +479,31 @@ impl Config {
                         cfg.leds = v;
                     }
                 }
+                "leds.mode" => match raw {
+                    "bar" => cfg.leds_shift = false,
+                    "shift" => cfg.leds_shift = true,
+                    _ => {}
+                },
+                "leds.shift_start" => {
+                    if let Some(v) = raw.parse::<u8>().ok().filter(|v| SHIFT_START_RANGE.contains(v))
+                    {
+                        cfg.leds_shift_start = v;
+                    }
+                }
+                "leds.shift_end" => {
+                    if let Some(v) = raw.parse::<u8>().ok().filter(|v| SHIFT_END_RANGE.contains(v)) {
+                        cfg.leds_shift_end = v;
+                    }
+                }
+                "leds.shift_flash" => {
+                    if let Some(v) = raw
+                        .parse::<u8>()
+                        .ok()
+                        .filter(|v| *v == 0 || SHIFT_END_RANGE.contains(v))
+                    {
+                        cfg.leds_shift_flash = v;
+                    }
+                }
                 "screen" => {
                     if let Some(v) = parse_bool(raw) {
                         cfg.screen = v;
@@ -532,10 +583,10 @@ fn daemon_recognises(key: &str, raw: &str) -> bool {
         "pitch" => raw.parse::<u8>().is_ok_and(|v| (10..=200u16).contains(&u16::from(v))),
         "cylinders" => raw.parse::<u8>().is_ok_and(|v| (1..=16).contains(&v)),
         "leds.mode" => matches!(raw.trim(), "bar" | "shift"),
-        "leds.shift_start" => raw.trim().parse::<u8>().is_ok_and(|v| (50..=95).contains(&v)),
-        "leds.shift_end" => raw.trim().parse::<u8>().is_ok_and(|v| (51..=100).contains(&v)),
+        "leds.shift_start" => raw.trim().parse::<u8>().is_ok_and(|v| SHIFT_START_RANGE.contains(&v)),
+        "leds.shift_end" => raw.trim().parse::<u8>().is_ok_and(|v| SHIFT_END_RANGE.contains(&v)),
         "leds.shift_flash" => {
-            raw.trim().parse::<u8>().is_ok_and(|v| v == 0 || (51..=100).contains(&v))
+            raw.trim().parse::<u8>().is_ok_and(|v| v == 0 || SHIFT_END_RANGE.contains(&v))
         }
         "port.codemasters" | "port.pcars" | "port.beamng" | "port.relay" => {
             raw.parse::<u16>().is_ok()
@@ -645,14 +696,41 @@ pub fn set_pitch_in(path: &Path, pitch_pct: u8) -> Result<(), Error> {
     write_key_in(path, "pitch", &pitch_pct.clamp(10, 200).to_string())
 }
 
-/// Write the rev-display switch.
 /// Which wheel simulated TrueForce should drive.
 pub fn set_wheel_in(path: &Path, wheel: WheelChoice) -> Result<(), Error> {
     write_key_in(path, "wheel", wheel.as_str())
 }
 
+/// Write the rev-display switch.
 pub fn set_leds_in(path: &Path, leds: bool) -> Result<(), Error> {
     write_key_in(path, "leds", if leds { "1" } else { "0" })
+}
+
+/// Write the rev display's style: shift lights, or the full bar.
+pub fn set_leds_shift_in(path: &Path, shift: bool) -> Result<(), Error> {
+    write_key_in(path, "leds.mode", if shift { "shift" } else { "bar" })
+}
+
+/// Write where the shift lights begin (clamped to [`SHIFT_START_RANGE`]).
+pub fn set_leds_shift_start_in(path: &Path, pct: u8) -> Result<(), Error> {
+    let v = pct.clamp(*SHIFT_START_RANGE.start(), *SHIFT_START_RANGE.end());
+    write_key_in(path, "leds.shift_start", &v.to_string())
+}
+
+/// Write where the shift lights are full (clamped to [`SHIFT_END_RANGE`]).
+pub fn set_leds_shift_end_in(path: &Path, pct: u8) -> Result<(), Error> {
+    let v = pct.clamp(*SHIFT_END_RANGE.start(), *SHIFT_END_RANGE.end());
+    write_key_in(path, "leds.shift_end", &v.to_string())
+}
+
+/// Write from where the shift lights flash. 0 switches the flash off;
+/// anything else is clamped to [`SHIFT_END_RANGE`].
+pub fn set_leds_shift_flash_in(path: &Path, pct: u8) -> Result<(), Error> {
+    let v = match pct {
+        0 => 0,
+        v => v.clamp(*SHIFT_END_RANGE.start(), *SHIFT_END_RANGE.end()),
+    };
+    write_key_in(path, "leds.shift_flash", &v.to_string())
 }
 
 /// Write the screen switch.
@@ -1002,6 +1080,38 @@ mod tests {
 
         assert_eq!(unrecognised_lines(Path::new("/nonexistent-tf-sim.conf")), (0, None));
         assert_eq!(conf_warning(Path::new("/nonexistent-tf-sim.conf")), None);
+    }
+
+    /// The rev display's style and its three percentages: written by the
+    /// setters, read back by the loader, clamped on the way in, and a
+    /// flash of 0 kept as "never" rather than pulled up to the minimum.
+    #[test]
+    fn the_shift_light_keys_round_trip_and_clamp() {
+        let tree = TempTree::new();
+        let path = tree.path().join("tf-sim.conf");
+        let d = Config::load_from(&path);
+        assert!(!d.leds_shift);
+        assert_eq!((d.leds_shift_start, d.leds_shift_end, d.leds_shift_flash), (80, 100, 0));
+
+        set_leds_shift_in(&path, true).unwrap();
+        set_leds_shift_start_in(&path, 88).unwrap();
+        set_leds_shift_end_in(&path, 94).unwrap();
+        set_leds_shift_flash_in(&path, 96).unwrap();
+        let c = Config::load_from(&path);
+        assert!(c.leds_shift);
+        assert_eq!((c.leds_shift_start, c.leds_shift_end, c.leds_shift_flash), (88, 94, 96));
+        assert_eq!(unrecognised_lines(&path), (0, None), "the daemon reads every line written");
+
+        set_leds_shift_start_in(&path, 10).unwrap();
+        set_leds_shift_end_in(&path, 200).unwrap();
+        set_leds_shift_flash_in(&path, 20).unwrap();
+        let c = Config::load_from(&path);
+        assert_eq!((c.leds_shift_start, c.leds_shift_end, c.leds_shift_flash), (50, 100, 51));
+        set_leds_shift_flash_in(&path, 0).unwrap();
+        set_leds_shift_in(&path, false).unwrap();
+        let c = Config::load_from(&path);
+        assert!(!c.leds_shift);
+        assert_eq!(c.leds_shift_flash, 0);
     }
 
     #[test]

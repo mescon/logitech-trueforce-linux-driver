@@ -5,6 +5,16 @@ changes to the sysfs surface, minor versions add supported wheels or
 new attributes, patch versions are bug fixes and documentation. Pre-1.0
 the contract is "it works on RS50 and G Pro as listed here".
 
+## Unreleased
+
+**The rev light settings are in both apps.** 0.43.5 added shift lights to
+`logi-tf-sim`, but only as lines in `tf-sim.conf`. The Setup page now has
+them under Simulated TrueForce: rev lights on or off, full bar or shift
+lights, and the three percentages of the redline (first light, all lit,
+flash). In the window they are switches and sliders. In the terminal app
+they are `n`, `f` and `i`, where `i` takes the three values on one line
+such as `88 94 96`.
+
 ## 0.43.5 - 2026-12-08
 
 **Unplugging a G923 Xbox no longer crashes the kernel on newer kernels.**

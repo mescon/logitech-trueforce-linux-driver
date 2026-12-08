@@ -123,6 +123,11 @@ export component App inherits Window {
     in property <int> setup-tf-wheel: 0;
     in property <bool> setup-tf-wheel-visible: false;
     in property <int> setup-tf-pitch: 35;
+    in property <bool> setup-tf-leds: true;
+    in property <bool> setup-tf-leds-shift: false;
+    in property <int> setup-tf-shift-start: 80;
+    in property <int> setup-tf-shift-end: 100;
+    in property <int> setup-tf-shift-flash: 0;
     in property <bool> setup-tf-screen: false;
     in property <string> setup-tf-screen-template: "G|{gear}|{speed}";
     in property <bool> setup-tf-effects: true;
@@ -148,6 +153,11 @@ export component App inherits Window {
     callback setup-tf-set-intensity(int);
     callback setup-tf-set-wheel(int);
     callback setup-tf-set-pitch(int);
+    callback setup-tf-set-leds(bool);
+    callback setup-tf-set-leds-shift(bool);
+    callback setup-tf-set-shift-start(int);
+    callback setup-tf-set-shift-end(int);
+    callback setup-tf-set-shift-flash(int);
     callback setup-tf-set-screen(bool);
     callback setup-tf-set-screen-template(string);
     callback setup-tf-set-effects(bool);
@@ -722,6 +732,11 @@ export component App inherits Window {
                     tf-wheel: root.setup-tf-wheel;
                     tf-wheel-visible: root.setup-tf-wheel-visible;
                     tf-pitch: root.setup-tf-pitch;
+                    tf-leds: root.setup-tf-leds;
+                    tf-leds-shift: root.setup-tf-leds-shift;
+                    tf-shift-start: root.setup-tf-shift-start;
+                    tf-shift-end: root.setup-tf-shift-end;
+                    tf-shift-flash: root.setup-tf-shift-flash;
                     tf-screen: root.setup-tf-screen;
                     tf-screen-template: root.setup-tf-screen-template;
                     tf-effects: root.setup-tf-effects;
@@ -744,6 +759,11 @@ export component App inherits Window {
                     tf-set-intensity(v) => { root.setup-tf-set-intensity(v); }
                     tf-set-wheel(v) => { root.setup-tf-set-wheel(v); }
                     tf-set-pitch(v) => { root.setup-tf-set-pitch(v); }
+                    tf-set-leds(v) => { root.setup-tf-set-leds(v); }
+                    tf-set-leds-shift(v) => { root.setup-tf-set-leds-shift(v); }
+                    tf-set-shift-start(v) => { root.setup-tf-set-shift-start(v); }
+                    tf-set-shift-end(v) => { root.setup-tf-set-shift-end(v); }
+                    tf-set-shift-flash(v) => { root.setup-tf-set-shift-flash(v); }
                     tf-set-screen(v) => { root.setup-tf-set-screen(v); }
                     tf-set-screen-template(t) => { root.setup-tf-set-screen-template(t); }
                     tf-set-effects(v) => { root.setup-tf-set-effects(v); }
