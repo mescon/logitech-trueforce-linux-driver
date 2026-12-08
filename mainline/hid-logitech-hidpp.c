@@ -4151,7 +4151,10 @@ rearm:
  * force feedback down synchronously through hidpp_ff_classic_teardown()
  * and clears this hook, so this body only runs if a device was never
  * removed through hidpp_remove(), and it refuses to touch hidpp once the
- * teardown has taken it away.
+ * teardown has taken it away. Kernels with upstream 2ae35f090d02 call it
+ * from input_unregister_device() instead, inside hidpp_remove()'s
+ * hid_hw_stop() while hidpp is still valid; hidpp_remove() then skips the
+ * teardown, which this body has already done.
  */
 static void hidpp_ff_destroy(struct ff_device *ff)
 {
@@ -20260,8 +20263,19 @@ static void hidpp_remove(struct hid_device *hdev)
 	 */
 	hid_hw_stop(hdev);
 
+	/*
+	 * Kernels with "Input: destroy force-feedback device on input
+	 * unregistration" (upstream 2ae35f090d02, backported to stable, e.g.
+	 * 7.3.8) call input_ff_destroy() from input_unregister_device(), so
+	 * the hid_hw_stop() above has already run hidpp_ff_destroy() - with
+	 * hidpp still valid - and set idev->ff to NULL. Our reference keeps
+	 * idev itself alive, so the check is safe; on those kernels only the
+	 * reference is left to drop. Older kernels still defer ff->destroy to
+	 * the last input_put_device() and need the teardown here.
+	 */
 	if (classic_ff) {
-		hidpp_ff_classic_teardown(classic_ff);
+		if (READ_ONCE(classic_ff->ff))
+			hidpp_ff_classic_teardown(classic_ff);
 		input_put_device(classic_ff);
 	}
 
