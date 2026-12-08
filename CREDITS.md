@@ -96,6 +96,15 @@ until the last round.
 
 ## Sustained bug reporting
 
+- **[7oxicshadow](https://github.com/7oxicshadow)** - noticed that the shift
+  mode of the rev lights did nothing on a G923, then tried the new one on
+  their G923 Xbox the day it was written and came back with a video and the
+  two settings it still lacked, the upper point and the flash
+  ([#161](../../issues/161)).
+- **[MackDombles](https://github.com/MackDombles)** - a G PRO that showed up
+  under an id nobody had listed, traced by its owner to the wheel's PS5
+  platform setting, down to the power cycle the change needs
+  ([#159](../../issues/159)).
 - **[kangaro0](https://github.com/kangaro0)** - an RS50 that never showed
   up on first power-up ([#141](../../issues/141)). The kernel log in that report
   named the real cause, a front-panel USB port failing the link before any
@@ -161,6 +170,10 @@ the work to prove it.
 - **[hpfaz](https://github.com/hpfaz)** - the akmods log from a fresh
   Fedora install that showed the package asking for a build dependency
   nothing installs ([#154](../../issues/154)).
+- **[chili-deluxe](https://github.com/chili-deluxe)** - the dracut failure
+  on a removed kernel's leftover directory, with the cause already worked
+  out ([#158](../../issues/158)), and a stock-path report for the G923
+  Xbox on Ubuntu with Secure Boot ([#87](../../issues/87)).
 - **[marvicdigital](https://github.com/marvicdigital)** and
   **[sugituber](https://github.com/sugituber)** - additional reports and
   confirmations.
@@ -178,7 +191,11 @@ routing, then the Racing Adapter detection, the accessory list in
 including the hot-plug paths nobody here could try, and the measurement
 that put the H-Shifter's Reverse on its real button; and
 **[schiffy91](https://github.com/schiffy91)**, who cleared the nixpkgs
-deprecation warnings from the flake ([#146](../../pull/146)).
+deprecation warnings from the flake ([#146](../../pull/146)); and
+**[grim-visage](https://github.com/grim-visage)**, who traced a kernel
+crash on unplugging a G923 Xbox to a change in the input core, down to
+the commit and the line, and sent the fix tested on their own wheel
+([#164](../../issues/164), [#165](../../pull/165)).
 
 Upstream projects this driver is built on are credited in the
 [README](README.md#acknowledgments).
