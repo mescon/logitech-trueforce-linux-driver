@@ -5,7 +5,7 @@ changes to the sysfs surface, minor versions add supported wheels or
 new attributes, patch versions are bug fixes and documentation. Pre-1.0
 the contract is "it works on RS50 and G Pro as listed here".
 
-## Unreleased
+## 0.43.6 - 2026-12-08
 
 **The rev light settings are in both apps.** 0.43.5 added shift lights to
 `logi-tf-sim`, but only as lines in `tf-sim.conf`. The Setup page now has
