@@ -31,7 +31,8 @@ const XBOX_CONSOLE_PIDS: &[(u16, &str)] = &[(0xc26d, "G923"), (0xc275, "RS50")];
 
 /// The G PRO PS/PC edition with its platform setting on PS5. Unlike the Xbox
 /// editions nothing here can switch it: the setting is changed on the wheel
-/// itself, after which it comes back as `c268`. Reported in issue #159.
+/// itself and takes effect once the wheel has been turned off and on,
+/// after which it comes back as `c268`. Reported in issue #159.
 const GPRO_PS5_PLATFORM_PID: u16 = 0xc269;
 
 /// How much a finding blocks the wheel working.
@@ -119,7 +120,9 @@ pub fn diagnose_in(sys: &Path, root: &Path) -> Vec<Finding> {
                 detail: "The PS/PC edition of the G PRO only works with a \
                          computer while its platform setting is PC. Open the \
                          settings on the wheel's own display, change the \
-                         platform from PS5 to PC, then press Retry."
+                         platform from PS5 to PC, turn the wheel off and on again, \
+                         then press Retry. The change only takes effect after \
+                         that restart."
                     .to_string(),
                 fix: None,
             });
@@ -450,6 +453,7 @@ mod tests {
         let first = first_problem(&out).expect("a problem");
         assert!(first.title.contains("PS5"), "{}", first.title);
         assert!(first.detail.contains("PC"), "{}", first.detail);
+        assert!(first.detail.contains("off and on"), "the restart is part of the fix (#159)");
         assert!(first.fix.is_none());
         assert_eq!(out.len(), 1);
     }

@@ -533,6 +533,10 @@ fn daemon_recognises(key: &str, raw: &str) -> bool {
         "cylinders" => raw.parse::<u8>().is_ok_and(|v| (1..=16).contains(&v)),
         "leds.mode" => matches!(raw.trim(), "bar" | "shift"),
         "leds.shift_start" => raw.trim().parse::<u8>().is_ok_and(|v| (50..=95).contains(&v)),
+        "leds.shift_end" => raw.trim().parse::<u8>().is_ok_and(|v| (51..=100).contains(&v)),
+        "leds.shift_flash" => {
+            raw.trim().parse::<u8>().is_ok_and(|v| v == 0 || (51..=100).contains(&v))
+        }
         "port.codemasters" | "port.pcars" | "port.beamng" | "port.relay" => {
             raw.parse::<u16>().is_ok()
         }

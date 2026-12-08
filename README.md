@@ -148,7 +148,7 @@ lsusb | grep -i 046d
 | `c275`, `c276` | RS50 (both editions) | Everything: force feedback, the game's own TrueForce and simulated TrueForce, rev lights, every setting. The Xbox edition plugs in as `c275`. The driver switches it to `c276` automatically. After that it is the same wheel to everything here. Needs `usb_modeswitch` installed. |
 | `c272` | RS50 in compatibility mode, **or** a G PRO of either edition | Same as above. They share this id. Logi Wheel names which one it found. |
 | `c268` | G PRO Racing Wheel (PS/PC) | Same as above. The PS/PC edition has been seen with this id and with `c272`, so the id alone does not say which edition a G PRO is. Its name does. |
-| `c269` | G PRO Racing Wheel (PS/PC) with its platform set to PS5 | Nothing until the platform is changed. Set it to PC in the settings on the wheel's own display; the wheel then comes back as `c268`. |
+| `c269` | G PRO Racing Wheel (PS/PC) with its platform set to PS5 | Nothing until the platform is changed. Set it to PC in the settings on the wheel's own display, then turn the wheel off and on again. It comes back as `c268`. |
 | `c266`, `c267` | G923 PlayStation edition | Force feedback (no other Linux driver gives this wheel any), simulated TrueForce, rev lights, and the core settings. |
 | `c26d`, `c26e` | G923 Xbox edition | Force feedback and TrueForce, both confirmed on a real unit. Rev lights are implemented and await an owner's confirmation in a game. Needs `usb_modeswitch` installed; see [G923 support](#g923-support). |
 
@@ -610,11 +610,20 @@ to add a game yourself, are in [docs/LAUNCH_OPTIONS.md](docs/LAUNCH_OPTIONS.md).
 
   The rev lights fill as one bar across the whole rev range by default.
   `leds.mode=shift` in `tf-sim.conf` makes them work like shift lights
-  instead: dark until 80% of the redline, then filling to it. Move the
-  starting point with `leds.shift_start` (50 to 95, in percent of the
-  redline). The start is a share of the redline, not the car's own shift
+  instead: dark for most of the range, then filling near the top. Three
+  more keys tune it, each in percent of the redline:
+
+  | Key | Range | Default | Meaning |
+  |---|---|---|---|
+  | `leds.shift_start` | 50 to 95 | 80 | The first light comes on here. |
+  | `leds.shift_end` | 51 to 100 | 100 | All lights are on from here. Lower it if the wheel fills later than the game's own shift lights. |
+  | `leds.shift_flash` | 0, or 51 to 100 | 0 | All lights flash from here. 0 means never. |
+
+  So `leds.shift_start=88`, `leds.shift_end=94` and `leds.shift_flash=96`
+  light the first LED at 88% of the redline, all of them at 94%, and flash
+  them from 96%. These are shares of the redline, not the car's own shift
   point, which the telemetry does not carry. Restart `logi-tf-sim`, or
-  start the game again, after changing either.
+  start the game again, after changing any of them.
 
   The base's screen can show the car while a session runs, from the same
   telemetry as the rev lights. Turn on the screen switch on the Setup page

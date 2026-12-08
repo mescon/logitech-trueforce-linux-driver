@@ -57,6 +57,8 @@ fn full_config() -> Config {
         leds: false,
         leds_shift: true,
         leds_shift_start: 70,
+        leds_shift_end: 92,
+        leds_shift_flash: 97,
         effects: false,
         // Non-default on purpose: a round trip that lands on the default
         // cannot see a field the writer forgot.
@@ -123,6 +125,7 @@ fn frontend_edits_survive_this_crates_reader_and_keep_the_ports() {
     // the mix by hand loses it the first time they move a slider.
     assert!(seen.leds_shift, "the rev display mapping survived");
     assert_eq!(seen.leds_shift_start, 70, "and so did where its band starts");
+    assert_eq!((seen.leds_shift_end, seen.leds_shift_flash), (92, 97), "and its end and flash");
     assert!(!seen.effects, "the effects master switch survived");
     let mut want = EffectGains::default();
     for (i, id) in EffectId::ALL.into_iter().enumerate() {

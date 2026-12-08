@@ -112,8 +112,10 @@ pub enum RevMapping {
     /// The full bar: the first light as soon as the engine turns.
     #[default]
     Bar,
-    /// Dark below `start_pct` percent of the redline, then filling to it.
-    Shift { start_pct: u8 },
+    /// Dark below `start_pct` percent of the redline, filling from there
+    /// to `end_pct` percent, where every light is on. At `flash_pct`
+    /// percent and above the whole display flashes; 0 means it never does.
+    Shift { start_pct: u8, end_pct: u8, flash_pct: u8 },
 }
 
 /// The lowest and highest `leds.shift_start` accepted, and its default.
@@ -122,21 +124,48 @@ pub enum RevMapping {
 pub const SHIFT_START_MIN: u8 = 50;
 pub const SHIFT_START_MAX: u8 = 95;
 pub const SHIFT_START_DEFAULT: u8 = 80;
+/// `leds.shift_end`: where the display is full. The redline by default;
+/// lower it when the wheel fills later than the game's own shift lights.
+pub const SHIFT_END_MIN: u8 = 51;
+pub const SHIFT_END_MAX: u8 = 100;
+pub const SHIFT_END_DEFAULT: u8 = 100;
+/// `leds.shift_flash`: 0 is off, otherwise the same span as the end.
+pub const SHIFT_FLASH_MIN: u8 = 51;
+pub const SHIFT_FLASH_MAX: u8 = 100;
 
 /// The level for the shift mapping: 0 below `start_pct` percent of
-/// `max_rpm`, 1 exactly there, 10 at `max_rpm`. The same staircase as
-/// `logi-rpm-bridge`'s shift mode, with the band's start computed instead
-/// of read from the game.
-pub fn shift_level(rpm: f32, max_rpm: f32, start_pct: u8) -> u8 {
+/// `max_rpm`, 1 exactly there, 10 from `end_pct` percent up. The same
+/// staircase as `logi-rpm-bridge`'s shift mode, with the band's two ends
+/// set by the user instead of read from the game.
+///
+/// The settings are pulled into range rather than trusted, and an end at
+/// or below the start is moved to one percent above it: a band of zero
+/// width would divide by zero.
+pub fn shift_level(rpm: f32, max_rpm: f32, start_pct: u8, end_pct: u8) -> u8 {
     if max_rpm.is_nan() || max_rpm <= 0.0 || rpm.is_nan() {
         return 0;
     }
-    let pct = start_pct.clamp(SHIFT_START_MIN, SHIFT_START_MAX);
-    let base = max_rpm * f32::from(pct) / 100.0;
+    let start = start_pct.clamp(SHIFT_START_MIN, SHIFT_START_MAX);
+    let end = end_pct.clamp(start + 1, SHIFT_END_MAX);
+    let base = max_rpm * f32::from(start) / 100.0;
+    let top = max_rpm * f32::from(end) / 100.0;
     if rpm < base {
         return 0;
     }
-    (1.0 + (9.0 * (rpm - base) / (max_rpm - base)).floor()).clamp(1.0, 10.0) as u8
+    if rpm >= top {
+        return 10;
+    }
+    (1.0 + (9.0 * (rpm - base) / (top - base)).floor()).clamp(1.0, 10.0) as u8
+}
+
+/// Whether the shift mapping's flash is due: `flash_pct` is set and `rpm`
+/// has reached that share of `max_rpm`.
+pub fn shift_flash_due(rpm: f32, max_rpm: f32, flash_pct: u8) -> bool {
+    if flash_pct == 0 || max_rpm.is_nan() || max_rpm <= 0.0 || rpm.is_nan() {
+        return false;
+    }
+    let pct = flash_pct.clamp(SHIFT_FLASH_MIN, SHIFT_FLASH_MAX);
+    rpm >= max_rpm * f32::from(pct) / 100.0
 }
 
 /// How many of the 5 LED pairs are lit for `level` (0-10): `round(level /
@@ -360,14 +389,22 @@ impl RevLeds {
     /// picked up by a later call since `last_level` still differs. Write
     /// failures are ignored (and not recorded, so the level is retried).
     pub fn update(&mut self, rpm: f32, max_rpm: f32, pit_limiter: bool, now: Instant) {
-        let level = if pit_limiter {
+        // The shift mapping's flash is the pit limiter's: the same
+        // rhythm, started when the condition begins.
+        let shift_flash = match self.mapping {
+            RevMapping::Shift { flash_pct, .. } => shift_flash_due(rpm, max_rpm, flash_pct),
+            RevMapping::Bar => false,
+        };
+        let level = if pit_limiter || shift_flash {
             let since = *self.pit_flash_since.get_or_insert(now);
             pit_flash_level(now.duration_since(since))
         } else {
             self.pit_flash_since = None;
             match self.mapping {
                 RevMapping::Bar => rev_level(rpm, max_rpm),
-                RevMapping::Shift { start_pct } => shift_level(rpm, max_rpm, start_pct),
+                RevMapping::Shift { start_pct, end_pct, .. } => {
+                    shift_level(rpm, max_rpm, start_pct, end_pct)
+                }
             }
         };
         if self.last_level == Some(level) {
@@ -662,44 +699,81 @@ mod tests {
 
     #[test]
     fn shift_level_is_dark_below_the_start_and_full_at_the_redline() {
-        assert_eq!(shift_level(0.0, 8000.0, 80), 0);
-        assert_eq!(shift_level(6399.0, 8000.0, 80), 0, "just under the start");
-        assert_eq!(shift_level(6400.0, 8000.0, 80), 1, "level 1 exactly at the start");
-        assert_eq!(shift_level(7200.0, 8000.0, 80), 5, "halfway through the band");
-        assert_eq!(shift_level(8000.0, 8000.0, 80), 10);
-        assert_eq!(shift_level(9000.0, 8000.0, 80), 10, "over-rev clamps");
+        assert_eq!(shift_level(0.0, 8000.0, 80, 100), 0);
+        assert_eq!(shift_level(6399.0, 8000.0, 80, 100), 0, "just under the start");
+        assert_eq!(shift_level(6400.0, 8000.0, 80, 100), 1, "level 1 exactly at the start");
+        assert_eq!(shift_level(7200.0, 8000.0, 80, 100), 5, "halfway through the band");
+        assert_eq!(shift_level(8000.0, 8000.0, 80, 100), 10);
+        assert_eq!(shift_level(9000.0, 8000.0, 80, 100), 10, "over-rev clamps");
         // The start moves with the setting.
-        assert_eq!(shift_level(5000.0, 8000.0, 60), 1);
-        assert_eq!(shift_level(5000.0, 8000.0, 90), 0);
+        assert_eq!(shift_level(5000.0, 8000.0, 60, 100), 1);
+        assert_eq!(shift_level(5000.0, 8000.0, 90, 100), 0);
+    }
+
+    /// An end below the redline: the display is full there, so a wheel
+    /// that runs behind the game's own lights can be brought forward.
+    #[test]
+    fn shift_level_is_full_from_the_end_setting() {
+        // 88% to 94% of 8000: 7040 to 7520.
+        assert_eq!(shift_level(7039.0, 8000.0, 88, 94), 0);
+        assert_eq!(shift_level(7040.0, 8000.0, 88, 94), 1);
+        assert_eq!(shift_level(7280.0, 8000.0, 88, 94), 5, "halfway");
+        assert_eq!(shift_level(7519.0, 8000.0, 88, 94), 9);
+        assert_eq!(shift_level(7520.0, 8000.0, 88, 94), 10, "full at the end, not the redline");
+        assert_eq!(shift_level(8000.0, 8000.0, 88, 94), 10);
     }
 
     #[test]
     fn shift_level_guards_bad_input() {
-        assert_eq!(shift_level(5000.0, 0.0, 80), 0);
-        assert_eq!(shift_level(5000.0, f32::NAN, 80), 0);
-        assert_eq!(shift_level(f32::NAN, 8000.0, 80), 0);
-        // An out-of-range setting is pulled into range, never trusted: 100
-        // would make the band zero wide and divide by zero.
-        assert_eq!(shift_level(8000.0, 8000.0, 100), 10);
-        assert_eq!(shift_level(7000.0, 8000.0, 100), 0, "treated as 95");
-        assert_eq!(shift_level(4100.0, 8000.0, 0), 1, "treated as 50");
+        assert_eq!(shift_level(5000.0, 0.0, 80, 100), 0);
+        assert_eq!(shift_level(5000.0, f32::NAN, 80, 100), 0);
+        assert_eq!(shift_level(f32::NAN, 8000.0, 80, 100), 0);
+        // Out-of-range settings are pulled into range, never trusted.
+        assert_eq!(shift_level(8000.0, 8000.0, 100, 100), 10);
+        assert_eq!(shift_level(7000.0, 8000.0, 100, 100), 0, "start treated as 95");
+        assert_eq!(shift_level(4100.0, 8000.0, 0, 100), 1, "start treated as 50");
+        // An end at or below the start would make the band zero wide.
+        assert_eq!(shift_level(6399.0, 8000.0, 80, 80), 0);
+        assert_eq!(shift_level(6400.0, 8000.0, 80, 80), 1);
+        assert_eq!(shift_level(6480.0, 8000.0, 80, 60), 10, "end treated as 81");
     }
 
-    /// The G923's five lights under the shift mapping: none below the
-    /// start, the outer pair exactly at it, all five at the redline.
+    #[test]
+    fn the_shift_flash_starts_at_its_setting_and_is_off_at_zero() {
+        assert!(!shift_flash_due(8000.0, 8000.0, 0), "0 never flashes");
+        assert!(!shift_flash_due(7679.0, 8000.0, 96));
+        assert!(shift_flash_due(7680.0, 8000.0, 96));
+        assert!(shift_flash_due(9000.0, 8000.0, 96));
+        assert!(!shift_flash_due(7680.0, 0.0, 96));
+        assert!(!shift_flash_due(f32::NAN, 8000.0, 96));
+    }
+
+    /// The display under the shift mapping: dark below the start, level 1
+    /// exactly at it, full at the end, then flashing in the pit limiter's
+    /// rhythm, and back to a plain level when the revs drop.
     #[test]
     fn the_shift_mapping_drives_the_display() {
         let dir = tempdir();
         let attr = dir.join(ATTR);
         fs::write(&attr, "").unwrap();
-        let mut leds = RevLeds::at(attr.clone()).with_mapping(RevMapping::Shift { start_pct: 80 });
+        let mapping = RevMapping::Shift { start_pct: 80, end_pct: 90, flash_pct: 95 };
+        let mut leds = RevLeds::at(attr.clone()).with_mapping(mapping);
         let t0 = Instant::now();
-        leds.update(4000.0, 8000.0, false, t0);
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        leds.update(4000.0, 8000.0, false, at(0));
         assert_eq!(read(&attr), "0", "half the rev range is dark, where the bar shows 5");
-        leds.update(6400.0, 8000.0, false, t0 + Duration::from_secs(1));
+        leds.update(6400.0, 8000.0, false, at(1));
         assert_eq!(read(&attr), "1");
-        leds.update(8000.0, 8000.0, false, t0 + Duration::from_secs(2));
+        leds.update(7200.0, 8000.0, false, at(2));
+        assert_eq!(read(&attr), "10", "full at the end setting");
+        // 95% of 8000 is 7600: the flash begins lit, then goes dark half a
+        // period later.
+        leds.update(7600.0, 8000.0, false, at(3));
         assert_eq!(read(&attr), "10");
+        leds.update(7600.0, 8000.0, false, at(3) + PIT_FLASH_HALF_PERIOD);
+        assert_eq!(read(&attr), "0", "the dark half of the flash");
+        leds.update(7300.0, 8000.0, false, at(5));
+        assert_eq!(read(&attr), "10", "below the flash point it is a level again");
     }
 
     #[test]
