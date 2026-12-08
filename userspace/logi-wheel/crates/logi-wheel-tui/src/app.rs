@@ -351,6 +351,9 @@ pub struct App<S: SysfsIo> {
     pub tf_pitch_edit: Option<String>,
     /// The screen template being typed (Setup view, `c`), or `None`.
     pub tf_screen_edit: Option<String>,
+    /// The shift lights' three percentages as one line, "start end flash"
+    /// (the Setup view's `i`). Same lifecycle as the other drafts.
+    pub tf_shift_edit: Option<String>,
     /// Whether the per-layer haptic effect list is shown (the `l` key).
     /// Ten layers would crowd the section, so they stay folded until asked
     /// for, matching the GUI's disclosure.
@@ -506,6 +509,7 @@ impl<S: SysfsIo> App<S> {
             tf_intensity_edit: None,
             tf_pitch_edit: None,
             tf_screen_edit: None,
+            tf_shift_edit: None,
             tf_effects_open: false,
             tf_effect_idx: 0,
             tf_effect_edit: None,
@@ -748,6 +752,7 @@ impl<S: SysfsIo> App<S> {
             || self.tf_intensity_edit.is_some()
             || self.tf_pitch_edit.is_some()
             || self.tf_screen_edit.is_some()
+            || self.tf_shift_edit.is_some()
             || self.tf_effect_edit.is_some()
             || self.tf_sweep_confirm
         {
@@ -1738,6 +1743,51 @@ impl<S: SysfsIo> App<S> {
         self.tf_report(if target { "screen on" } else { "screen off" }, outcome);
     }
 
+    /// Flip the rev lights under tf-sim (the Setup view's `n`).
+    fn tf_toggle_leds(&mut self) {
+        let target = !self.tf_cfg.leds;
+        let outcome = tfsim::set_leds_in(&self.tf_conf, target);
+        self.tf_report(if target { "rev lights on" } else { "rev lights off" }, outcome);
+    }
+
+    /// Switch the rev lights between the full bar and shift lights (the
+    /// Setup view's `f`).
+    fn tf_toggle_leds_shift(&mut self) {
+        let target = !self.tf_cfg.leds_shift;
+        let outcome = tfsim::set_leds_shift_in(&self.tf_conf, target);
+        self.tf_report(
+            if target { "rev lights: shift lights" } else { "rev lights: full bar" },
+            outcome,
+        );
+    }
+
+    /// Write the shift lights' three percentages from the editor's line,
+    /// "start end flash". All three are checked before anything is written:
+    /// a half-applied line would leave a band nobody typed.
+    fn tf_commit_shift_points(&mut self, text: &str) {
+        const USAGE: &str = "shift lights: enter start end flash, e.g. 88 94 96 \
+                             (start 50-95, end above start up to 100, flash 0 or 51-100)";
+        let nums: Vec<u8> = text.split_whitespace().filter_map(|t| t.parse().ok()).collect();
+        let [start, end, flash] = nums[..] else {
+            self.status = USAGE.to_string();
+            return;
+        };
+        if text.split_whitespace().count() != 3
+            || !tfsim::SHIFT_START_RANGE.contains(&start)
+            || !tfsim::SHIFT_END_RANGE.contains(&end)
+            || end <= start
+            || !(flash == 0 || tfsim::SHIFT_END_RANGE.contains(&flash))
+        {
+            self.status = USAGE.to_string();
+            return;
+        }
+        let outcome = tfsim::set_leds_shift_start_in(&self.tf_conf, start)
+            .and_then(|()| tfsim::set_leds_shift_end_in(&self.tf_conf, end))
+            .and_then(|()| tfsim::set_leds_shift_flash_in(&self.tf_conf, flash));
+        let flash_text = if flash == 0 { "no flash".to_string() } else { format!("flash {flash}%") };
+        self.tf_report(&format!("shift lights {start}% to {end}%, {flash_text}"), outcome);
+    }
+
     /// Flip tf-sim's master switch (the Setup view's `m`).
     fn tf_toggle_master(&mut self) {
         let target = !self.tf_cfg.enabled;
@@ -1912,6 +1962,24 @@ impl<S: SysfsIo> App<S> {
                     draft.pop();
                 }
                 Char(c) if !c.is_control() => draft.push(c),
+                _ => {}
+            }
+            return;
+        }
+        // The shift lights' three percentages share one line: digits and
+        // spaces only, all three checked together on Enter.
+        if let Some(draft) = self.tf_shift_edit.as_mut() {
+            match key {
+                Enter => {
+                    let text = draft.clone();
+                    self.tf_shift_edit = None;
+                    self.tf_commit_shift_points(&text);
+                }
+                Esc => self.tf_shift_edit = None,
+                Backspace => {
+                    draft.pop();
+                }
+                Char(c) if c.is_ascii_digit() || c == ' ' => draft.push(c),
                 _ => {}
             }
             return;
@@ -2684,6 +2752,7 @@ impl<S: SysfsIo> App<S> {
             if self.tf_intensity_edit.is_some()
                 || self.tf_pitch_edit.is_some()
                 || self.tf_screen_edit.is_some()
+                || self.tf_shift_edit.is_some()
                 || self.tf_effect_edit.is_some()
             {
                 self.tf_edit_key(key);
@@ -2806,6 +2875,22 @@ impl<S: SysfsIo> App<S> {
                 }
                 Char('c') if inside && section == SetupSection::SimTf => {
                     self.tf_screen_edit = Some(self.tf_cfg.screen_template.clone());
+                }
+                // The rev lights: on/off, bar or shift lights, and the
+                // shift lights' three percentages as one line.
+                Char('n') if inside && section == SetupSection::SimTf => {
+                    self.tf_toggle_leds()
+                }
+                Char('f') if inside && section == SetupSection::SimTf => {
+                    self.tf_toggle_leds_shift()
+                }
+                Char('i') if inside && section == SetupSection::SimTf => {
+                    self.tf_shift_edit = Some(format!(
+                        "{} {} {}",
+                        self.tf_cfg.leds_shift_start,
+                        self.tf_cfg.leds_shift_end,
+                        self.tf_cfg.leds_shift_flash
+                    ));
                 }
                 Char('d') if inside && section == SetupSection::SimTf => {
                     self.tf_toggle_daemon()
@@ -5093,6 +5178,57 @@ mod tests {
     /// The screen dashboard: `o` flips the switch, `c` opens the template
     /// for editing seeded with the current one, and Enter writes it. An
     /// empty template is refused and the old one stays.
+    /// The rev lights from the terminal: `n` on/off, `f` bar or shift
+    /// lights, `i` the three percentages on one line, all-or-nothing.
+    #[test]
+    fn setup_n_f_and_i_drive_the_rev_lights() {
+        use crossterm::event::KeyCode;
+        let mut a = tf_setup_app();
+        enter_setup(&mut a, SetupSection::SimTf);
+        assert!(a.tf_cfg.leds, "on by default");
+        assert!(!a.tf_cfg.leds_shift, "the full bar by default");
+        a.on_key(KeyCode::Char('n'));
+        assert!(!a.tf_cfg.leds);
+        a.on_key(KeyCode::Char('n'));
+        assert!(a.tf_cfg.leds);
+        a.on_key(KeyCode::Char('f'));
+        assert!(a.tf_cfg.leds_shift, "f switches to shift lights");
+
+        let type_line = |a: &mut App<_>, text: &str| {
+            a.on_key(KeyCode::Char('i'));
+            for _ in 0..12 {
+                a.on_key(KeyCode::Backspace);
+            }
+            for c in text.chars() {
+                a.on_key(KeyCode::Char(c));
+            }
+            a.on_key(KeyCode::Enter);
+        };
+        a.on_key(KeyCode::Char('i'));
+        assert_eq!(a.tf_shift_edit.as_deref(), Some("80 100 0"), "the current values seed it");
+        a.on_key(KeyCode::Esc);
+
+        type_line(&mut a, "88 94 96");
+        assert!(a.tf_shift_edit.is_none(), "Enter closes the editor");
+        let c = &a.tf_cfg;
+        assert_eq!((c.leds_shift_start, c.leds_shift_end, c.leds_shift_flash), (88, 94, 96));
+
+        // Refused whole: an end below the start, a value out of range, a
+        // missing number. Nothing of the line is written.
+        for bad in ["90 85 0", "40 94 96", "88 94", "88 94 30"] {
+            type_line(&mut a, bad);
+            let c = &a.tf_cfg;
+            assert_eq!(
+                (c.leds_shift_start, c.leds_shift_end, c.leds_shift_flash),
+                (88, 94, 96),
+                "{bad:?} must not write"
+            );
+            assert!(a.status.contains("start end flash"), "status: {}", a.status);
+        }
+        type_line(&mut a, "88 94 0");
+        assert_eq!(a.tf_cfg.leds_shift_flash, 0, "0 switches the flash off");
+    }
+
     #[test]
     fn setup_s_and_c_drive_the_screen_dashboard() {
         use crossterm::event::KeyCode;

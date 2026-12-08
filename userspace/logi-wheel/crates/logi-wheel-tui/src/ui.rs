@@ -1060,7 +1060,7 @@ fn setup_sections<S: SysfsIo>(
                 let hint = if inside && app.tf_effects_open {
                     "[[ ] layer  v level  l hide  m/e/p/x/d/t  Esc back]"
                 } else if inside {
-                    "[m master  e intensity  p pitch  o screen  c template  x effects  l layers  d daemon  t sweep  Esc back]"
+                    "[m master  e intensity  p pitch  n/f/i rev lights  o screen  c template  x effects  l layers  d daemon  t sweep  Esc back]"
                 } else {
                     "[Enter opens the controls]"
                 };
@@ -1128,6 +1128,28 @@ fn setup_sections<S: SysfsIo>(
                         Span::raw("   template: "),
                         draft_or(&app.tf_screen_edit, app.tf_cfg.screen_template.clone()),
                     ]));
+                    // The rev lights: off, the full bar, or shift lights
+                    // with their three percentages of the redline.
+                    let mut rev = vec![Span::raw("  rev lights: ")];
+                    if !app.tf_cfg.leds {
+                        rev.push(Span::raw("off"));
+                    } else if !app.tf_cfg.leds_shift && app.tf_shift_edit.is_none() {
+                        rev.push(Span::raw("full bar"));
+                    } else {
+                        let flash = match app.tf_cfg.leds_shift_flash {
+                            0 => "no flash".to_string(),
+                            pct => format!("flash from {pct}%"),
+                        };
+                        rev.push(Span::raw("shift lights   start end flash: "));
+                        rev.push(draft_or(
+                            &app.tf_shift_edit,
+                            format!(
+                                "{}% {}% {}",
+                                app.tf_cfg.leds_shift_start, app.tf_cfg.leds_shift_end, flash
+                            ),
+                        ));
+                    }
+                    lines.push(Line::from(rev));
                     lines.push(Line::from(Span::styled(
                         "  rev rate = how fast the engine buzz rises; 100 tracks",
                         dim,

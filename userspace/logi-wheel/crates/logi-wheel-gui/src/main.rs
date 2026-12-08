@@ -1350,6 +1350,11 @@ fn main() -> Result<(), slint::PlatformError> {
         app.set_setup_tf_enabled(cfg.enabled);
         app.set_setup_tf_intensity(i32::from(cfg.intensity));
         app.set_setup_tf_pitch(i32::from(cfg.pitch_pct));
+        app.set_setup_tf_leds(cfg.leds);
+        app.set_setup_tf_leds_shift(cfg.leds_shift);
+        app.set_setup_tf_shift_start(i32::from(cfg.leds_shift_start));
+        app.set_setup_tf_shift_end(i32::from(cfg.leds_shift_end));
+        app.set_setup_tf_shift_flash(i32::from(cfg.leds_shift_flash));
         app.set_setup_tf_screen(cfg.screen);
         app.set_setup_tf_screen_template(cfg.screen_template.as_str().into());
         app.set_setup_tf_effects(cfg.effects);
@@ -2992,6 +2997,49 @@ fn main() -> Result<(), slint::PlatformError> {
                     v.clamp(10, 200) as u8,
                 ),
             );
+        });
+    }
+    // The rev lights under logi-tf-sim: on/off, the style, and the shift
+    // lights' three percentages. The setters clamp; the cast only has to
+    // survive a slider's range.
+    {
+        let app_weak = app.as_weak();
+        app.on_setup_tf_set_leds(move |v| {
+            let Some(app) = app_weak.upgrade() else { return };
+            let path = logi_wheel_core::tfsim::default_path();
+            report_tf_write(&app, logi_wheel_core::tfsim::set_leds_in(&path, v));
+        });
+    }
+    {
+        let app_weak = app.as_weak();
+        app.on_setup_tf_set_leds_shift(move |v| {
+            let Some(app) = app_weak.upgrade() else { return };
+            let path = logi_wheel_core::tfsim::default_path();
+            report_tf_write(&app, logi_wheel_core::tfsim::set_leds_shift_in(&path, v));
+        });
+    }
+    {
+        let app_weak = app.as_weak();
+        app.on_setup_tf_set_shift_start(move |v| {
+            let Some(app) = app_weak.upgrade() else { return };
+            let path = logi_wheel_core::tfsim::default_path();
+            report_tf_write(&app, logi_wheel_core::tfsim::set_leds_shift_start_in(&path, v.clamp(0, 100) as u8));
+        });
+    }
+    {
+        let app_weak = app.as_weak();
+        app.on_setup_tf_set_shift_end(move |v| {
+            let Some(app) = app_weak.upgrade() else { return };
+            let path = logi_wheel_core::tfsim::default_path();
+            report_tf_write(&app, logi_wheel_core::tfsim::set_leds_shift_end_in(&path, v.clamp(0, 100) as u8));
+        });
+    }
+    {
+        let app_weak = app.as_weak();
+        app.on_setup_tf_set_shift_flash(move |v| {
+            let Some(app) = app_weak.upgrade() else { return };
+            let path = logi_wheel_core::tfsim::default_path();
+            report_tf_write(&app, logi_wheel_core::tfsim::set_leds_shift_flash_in(&path, v.clamp(0, 100) as u8));
         });
     }
     {

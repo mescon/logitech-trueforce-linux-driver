@@ -334,3 +334,29 @@ fn unrecognised_line_counts_agree_between_daemon_and_frontends() {
     let (_, report) = Config::load_from_with_report(&path);
     assert_eq!(report.warning(), logi_wheel_core::tfsim::conf_warning(&path));
 }
+
+/// The front-ends clamp the shift lights' percentages to their own copy of
+/// the daemon's ranges (the crates cannot link). A front-end range wider
+/// than the daemon's would write a line the daemon then skips.
+#[test]
+fn the_shift_light_ranges_match_the_daemons() {
+    use logi_tf_sim::leds;
+    use logi_wheel_core::tfsim;
+    assert_eq!(tfsim::SHIFT_START_RANGE, leds::SHIFT_START_MIN..=leds::SHIFT_START_MAX);
+    assert_eq!(tfsim::SHIFT_END_RANGE, leds::SHIFT_END_MIN..=leds::SHIFT_END_MAX);
+    assert_eq!(tfsim::SHIFT_END_RANGE, leds::SHIFT_FLASH_MIN..=leds::SHIFT_FLASH_MAX);
+    assert_eq!(tfsim::DEFAULT_SHIFT_START, leds::SHIFT_START_DEFAULT);
+    assert_eq!(tfsim::DEFAULT_SHIFT_END, leds::SHIFT_END_DEFAULT);
+
+    // And a front-end session's values reach the daemon's reader.
+    let tree = TempTree::new();
+    let path = tree.path().join("tf-sim.conf");
+    tfsim::set_leds_shift_in(&path, true).unwrap();
+    tfsim::set_leds_shift_start_in(&path, 88).unwrap();
+    tfsim::set_leds_shift_end_in(&path, 94).unwrap();
+    tfsim::set_leds_shift_flash_in(&path, 96).unwrap();
+    assert_eq!(
+        Config::load_from(&path).rev_mapping(),
+        leds::RevMapping::Shift { start_pct: 88, end_pct: 94, flash_pct: 96 }
+    );
+}

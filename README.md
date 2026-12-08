@@ -625,6 +625,10 @@ to add a game yourself, are in [docs/LAUNCH_OPTIONS.md](docs/LAUNCH_OPTIONS.md).
   point, which the telemetry does not carry. Restart `logi-tf-sim`, or
   start the game again, after changing any of them.
 
+  Both apps have these on the Setup page, under Simulated TrueForce: the
+  window has a switch and sliders, the terminal app uses `n` (lights on or
+  off), `f` (full bar or shift lights) and `i` (the three percentages).
+
   The base's screen can show the car while a session runs, from the same
   telemetry as the rev lights. Turn on the screen switch on the Setup page
   (`screen=1` in `tf-sim.conf`). It shows the gear and the speed by default.
