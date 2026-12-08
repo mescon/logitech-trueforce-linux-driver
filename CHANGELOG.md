@@ -5,6 +5,19 @@ changes to the sysfs surface, minor versions add supported wheels or
 new attributes, patch versions are bug fixes and documentation. Pre-1.0
 the contract is "it works on RS50 and G Pro as listed here".
 
+## Unreleased
+
+**Unplugging a G923 Xbox no longer crashes the kernel on newer kernels.**
+Kernels with the input fix "destroy force-feedback device on input
+unregistration" (in stable kernels from late 2026, Fedora's 7.3.8 among
+them) free a wheel's force-feedback state earlier than they used to. The
+driver then tried to tear that state down a second time when the wheel was
+unplugged, turned off or unbound, hit a NULL pointer in `hidpp_remove`,
+and left USB stuck until a hard reboot. The driver now sees that the
+kernel has already done the teardown and only lets go of the device.
+Wheels using the classic (0x8123) force feedback path were affected; the
+G923 Xbox is the one confirmed.
+
 ## 0.43.4 - 2026-11-30
 
 **The Fedora package builds its kernel module again on a stock install.**
