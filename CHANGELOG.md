@@ -5,7 +5,7 @@ changes to the sysfs surface, minor versions add supported wheels or
 new attributes, patch versions are bug fixes and documentation. Pre-1.0
 the contract is "it works on RS50 and G Pro as listed here".
 
-## Unreleased
+## 0.43.5 - 2026-12-08
 
 **Unplugging a G923 Xbox no longer crashes the kernel on newer kernels.**
 Kernels with the input fix "destroy force-feedback device on input
@@ -16,7 +16,45 @@ unplugged, turned off or unbound, hit a NULL pointer in `hidpp_remove`,
 and left USB stuck until a hard reboot. The driver now sees that the
 kernel has already done the teardown and only lets go of the device.
 Wheels using the classic (0x8123) force feedback path were affected; the
-G923 Xbox is the one confirmed.
+G923 Xbox is the one confirmed. Found, fixed and tested on hardware by
+grim-visage ([#164](../../issues/164), [#165](../../pull/165)).
+
+**Rev lights can work as shift lights on every wheel.** `LOGI_REV_MODE=shift`
+only ever reached `logi-rpm-bridge`, which runs for a direct-drive wheel
+with the texture merge. On a G923, and in UDP-telemetry games on any
+wheel, `logi-tf-sim` drives the lights and had only the full bar
+([#161](../../issues/161), asked for and tested on a G923 Xbox by
+7oxicshadow). `tf-sim.conf` now takes:
+
+- `leds.mode=shift`: dark for most of the rev range, filling near the top.
+- `leds.shift_start` (50 to 95, default 80): the first light comes on at
+  this percentage of the redline.
+- `leds.shift_end` (51 to 100, default 100): all lights are on from here.
+- `leds.shift_flash` (0, or 51 to 100; default 0, never): all lights
+  flash from here.
+
+These are shares of the redline, not the car's own shift point, which the
+telemetry does not carry. The launcher's log no longer prints
+`revleds=bar` for sessions where `logi-tf-sim` owns the lights, and the
+docs say which setting applies to which wheel.
+
+**A G PRO left on its PS5 platform setting is named.** The PlayStation/PC
+edition enumerates as `046d:c269` while its platform is set to PS5, an id
+nothing binds, so Logi Wheel said no wheel was plugged in. It now says the
+wheel is set to PS5 and what to do: change the platform to PC on the
+wheel, then turn the wheel off and on
+([#159](../../issues/159), worked out by MackDombles).
+
+**The package install no longer ends with a false initramfs warning.**
+With dracut, `logi-wheel-initramfs` regenerated every directory in
+`/lib/modules`, including one left behind by a removed kernel. dracut
+failed on that one and the install reported "could not update the
+initramfs" although every installed kernel had been done. It now builds
+only for kernels that have a kernel image
+([#158](../../issues/158), reported by chili-deluxe).
+
+**serde_json 1.0.157.** Three advisories (RUSTSEC-2026-0649, -0650,
+-0659) were published against the version in the lock file.
 
 ## 0.43.4 - 2026-11-30
 
