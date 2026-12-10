@@ -91,6 +91,82 @@ export struct AddableGame {
 // reaches it and Enter/Space toggle the section, with a focus ring while
 // it holds focus; a `TouchArea` handles the click (and takes focus first,
 // so the keyboard and the mouse agree on which section is active).
+// A small square button that moves a slider by its finest step, for the
+// values a drag cannot land on exactly.
+component NudgeButton inherits Rectangle {
+    in property <string> text;
+    callback clicked();
+    width: 22px;
+    height: 22px;
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: Theme.muted-text-color;
+    background: nudge-touch.pressed ? Theme.accent : transparent;
+    accessible-role: button;
+    accessible-label: root.text == "+" ? "Raise by 0.1%" : "Lower by 0.1%";
+    accessible-action-default => { root.clicked(); }
+    Text {
+        text: root.text;
+        font-size: 13px;
+        color: Theme.text-color;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    nudge-touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// A percentage of the redline to one decimal: label, slider, the value as
+// text, and - and + for the 0.1% steps a drag cannot land on. `tenths` is
+// the value in tenths of a percent and only seeds the slider; `changed`
+// reports every committed value the same way.
+component TenthsRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <float> minimum;
+    in property <float> maximum;
+    in property <int> tenths;
+    callback changed(int);
+    spacing: 8px;
+    Text {
+        width: 70px;
+        text: root.label;
+        font-size: 12px;
+        vertical-alignment: center;
+        color: Theme.text-color;
+    }
+    slider := Slider {
+        horizontal-stretch: 1;
+        minimum: root.minimum;
+        maximum: root.maximum;
+        step: 0.1;
+        value: root.tenths / 10;
+        released(v) => { root.changed(round(v * 10)); }
+    }
+    Text {
+        width: 48px;
+        text: floor(round(slider.value * 10) / 10) + "." + Math.mod(round(slider.value * 10), 10) + "%";
+        font-size: 12px;
+        vertical-alignment: center;
+        horizontal-alignment: right;
+        color: Theme.muted-text-color;
+    }
+    NudgeButton {
+        text: "-";
+        clicked => {
+            slider.value = max(root.minimum, (round(slider.value * 10) - 1) / 10);
+            root.changed(round(slider.value * 10));
+        }
+    }
+    NudgeButton {
+        text: "+";
+        clicked => {
+            slider.value = min(root.maximum, (round(slider.value * 10) + 1) / 10);
+            root.changed(round(slider.value * 10));
+        }
+    }
+}
+
 component AccordionSection inherits Rectangle {
     in property <string> title;
     in property <string> summary;
@@ -257,18 +333,21 @@ export component Setup inherits Rectangle {
     in property <int> tf-intensity: 30;
     in property <int> tf-pitch: 35;
     // The rev lights under logi-tf-sim: on/off, bar or shift lights, and
-    // the shift lights' three percentages of the redline (flash 0 = never).
+    // the shift lights' three points on the rev range (flash 0 = never).
+    // The three are in TENTHS of a percent of the redline, 800 for 80.0%:
+    // whole percentages are too coarse to match a game's own shift lights.
     in property <bool> tf-leds: true;
     in property <bool> tf-leds-shift: false;
-    in property <int> tf-shift-start: 80;
-    in property <int> tf-shift-end: 100;
+    in property <int> tf-shift-start: 800;
+    in property <int> tf-shift-end: 1000;
     in property <int> tf-shift-flash: 0;
+    in property <int> tf-shift-flash-rate: 4;
     // What the rev-light rows fold on, and the flash point kept while the
-    // flash is switched off (96 when the file never set one).
+    // flash is switched off (96% when the file never set one).
     property <bool> rev-leds-on: root.tf-leds;
     property <bool> rev-shift-on: root.tf-leds-shift;
     property <bool> rev-flash-on: root.tf-shift-flash > 0;
-    property <int> rev-flash-at: root.tf-shift-flash > 0 ? root.tf-shift-flash : 96;
+    property <int> rev-flash-at: root.tf-shift-flash > 0 ? root.tf-shift-flash : 960;
     // The effects layer: master switch plus one row per haptic layer.
     in property <bool> tf-effects: true;
     // The base's screen as a dashboard: switch and template from
@@ -349,6 +428,7 @@ export component Setup inherits Rectangle {
     callback tf-set-shift-start(int);
     callback tf-set-shift-end(int);
     callback tf-set-shift-flash(int);
+    callback tf-set-shift-flash-rate(int);
     callback tf-set-screen(bool);
     callback tf-set-screen-template(string);
     callback tf-set-effects(bool);
@@ -973,55 +1053,19 @@ export component Setup inherits Rectangle {
                             root.tf-set-leds-shift(self.checked);
                         }
                     }
-                    if root.rev-leds-on && root.rev-shift-on: HorizontalLayout {
-                        spacing: 8px;
-                        Text {
-                            width: 70px;
-                            text: "First light";
-                            font-size: 12px;
-                            vertical-alignment: center;
-                            color: Theme.text-color;
-                        }
-                        shift-start-slider := Slider {
-                            horizontal-stretch: 1;
-                            minimum: 50;
-                            maximum: 95;
-                            value: root.tf-shift-start;
-                            released(v) => { root.tf-set-shift-start(round(v)); }
-                        }
-                        Text {
-                            width: 36px;
-                            text: round(shift-start-slider.value) + "%";
-                            font-size: 12px;
-                            vertical-alignment: center;
-                            horizontal-alignment: right;
-                            color: Theme.muted-text-color;
-                        }
+                    if root.rev-leds-on && root.rev-shift-on: TenthsRow {
+                        label: "First light";
+                        minimum: 50;
+                        maximum: 95;
+                        tenths: root.tf-shift-start;
+                        changed(t) => { root.tf-set-shift-start(t); }
                     }
-                    if root.rev-leds-on && root.rev-shift-on: HorizontalLayout {
-                        spacing: 8px;
-                        Text {
-                            width: 70px;
-                            text: "All lit";
-                            font-size: 12px;
-                            vertical-alignment: center;
-                            color: Theme.text-color;
-                        }
-                        shift-end-slider := Slider {
-                            horizontal-stretch: 1;
-                            minimum: 51;
-                            maximum: 100;
-                            value: root.tf-shift-end;
-                            released(v) => { root.tf-set-shift-end(round(v)); }
-                        }
-                        Text {
-                            width: 36px;
-                            text: round(shift-end-slider.value) + "%";
-                            font-size: 12px;
-                            vertical-alignment: center;
-                            horizontal-alignment: right;
-                            color: Theme.muted-text-color;
-                        }
+                    if root.rev-leds-on && root.rev-shift-on: TenthsRow {
+                        label: "All lit";
+                        minimum: 51;
+                        maximum: 100;
+                        tenths: root.tf-shift-end;
+                        changed(t) => { root.tf-set-shift-end(t); }
                     }
                     if root.rev-leds-on && root.rev-shift-on: Switch {
                         text: "Flash all lights at the top";
@@ -1031,36 +1075,43 @@ export component Setup inherits Rectangle {
                             root.tf-set-shift-flash(self.checked ? root.rev-flash-at : 0);
                         }
                     }
+                    if root.rev-leds-on && root.rev-shift-on && root.rev-flash-on: TenthsRow {
+                        label: "Flash from";
+                        minimum: 51;
+                        maximum: 100;
+                        tenths: root.rev-flash-at;
+                        changed(t) => { root.rev-flash-at = t; root.tf-set-shift-flash(t); }
+                    }
                     if root.rev-leds-on && root.rev-shift-on && root.rev-flash-on: HorizontalLayout {
                         spacing: 8px;
                         Text {
                             width: 70px;
-                            text: "Flash from";
+                            text: "Flash speed";
                             font-size: 12px;
                             vertical-alignment: center;
                             color: Theme.text-color;
                         }
-                        flash-slider := Slider {
+                        flash-rate-slider := Slider {
                             horizontal-stretch: 1;
-                            minimum: 51;
-                            maximum: 100;
-                            value: root.rev-flash-at;
-                            released(v) => {
-                                root.rev-flash-at = round(v);
-                                root.tf-set-shift-flash(round(v));
-                            }
+                            minimum: 1;
+                            maximum: 10;
+                            step: 1;
+                            value: root.tf-shift-flash-rate;
+                            released(v) => { root.tf-set-shift-flash-rate(round(v)); }
                         }
                         Text {
-                            width: 36px;
-                            text: round(flash-slider.value) + "%";
+                            width: 48px;
+                            text: round(flash-rate-slider.value) + "/s";
                             font-size: 12px;
                             vertical-alignment: center;
                             horizontal-alignment: right;
                             color: Theme.muted-text-color;
                         }
+                        // Keeps the slider the same width as the three above.
+                        Rectangle { width: 52px; }
                     }
                     if root.rev-leds-on && root.rev-shift-on: Text {
-                        text: "Each value is a percentage of the redline: where the first light comes on, where all of them are lit, and where they start to flash. Keep \"All lit\" above \"First light\". This applies wherever the background service drives the lights: any G923, and games that send UDP telemetry. Start the game again after a change.";
+                        text: "Each value is a percentage of the redline: where the first light comes on, where all of them are lit, and where they start to flash. The - and + buttons move a value by 0.1%. Keep \"All lit\" above \"First light\". This applies wherever the background service drives the lights: any G923, and games that send UDP telemetry. Start the game again after a change.";
                         font-size: 11px;
                         color: Theme.muted-text-color;
                         wrap: word-wrap;

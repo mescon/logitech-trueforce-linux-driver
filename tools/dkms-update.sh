@@ -320,10 +320,10 @@ TF_INSTALL="$REPO_ROOT/tools/install-tf-shim.sh"
 if [ -x "$TF_INSTALL" ]; then
 	echo "== installing TrueForce SDK shim for Proton games =="
 	if [ -n "${SUDO_USER:-}" ]; then
-		sudo -u "$SUDO_USER" "$TF_INSTALL" --all-steam \
+		sudo -u "$SUDO_USER" "$TF_INSTALL" --sdk-sims \
 			|| echo "warning: TF shim install failed (continuing)"
 	else
-		"$TF_INSTALL" --all-steam \
+		"$TF_INSTALL" --sdk-sims \
 			|| echo "warning: TF shim install failed (continuing)"
 	fi
 fi

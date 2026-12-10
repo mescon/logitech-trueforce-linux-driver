@@ -1761,18 +1761,27 @@ impl<S: SysfsIo> App<S> {
         );
     }
 
-    /// Write the shift lights' three percentages from the editor's line,
-    /// "start end flash". All three are checked before anything is written:
-    /// a half-applied line would leave a band nobody typed.
+    /// Write the shift lights' points from the editor's line, "start end
+    /// flash" with an optional fourth number, the flashes per second. All
+    /// of them are checked before anything is written: a half-applied line
+    /// would leave a band nobody typed.
     fn tf_commit_shift_points(&mut self, text: &str) {
-        const USAGE: &str = "shift lights: enter start end flash, e.g. 88 94 96 \
-                             (start 50-95, end above start up to 100, flash 0 or 51-100)";
-        let nums: Vec<u8> = text.split_whitespace().filter_map(|t| t.parse().ok()).collect();
-        let [start, end, flash] = nums[..] else {
+        const USAGE: &str = "shift lights: enter start end flash [rate], e.g. 88 93.5 94 6 \
+                             (start 50-95, end above start up to 100, flash 0 or 51-100, \
+                             rate 1-10 flashes a second)";
+        let words: Vec<&str> = text.split_whitespace().collect();
+        let points: Vec<u16> = words.iter().take(3).filter_map(|t| tfsim::parse_tenths(t)).collect();
+        let rate = match words.get(3) {
+            None => Some(self.tf_cfg.leds_shift_flash_rate),
+            Some(t) => t.parse::<u8>().ok().filter(|r| tfsim::SHIFT_FLASH_RATE_RANGE.contains(r)),
+        };
+        let ([start, end, flash], Some(rate)) = (points[..].try_into().unwrap_or([0u16; 3]), rate)
+        else {
             self.status = USAGE.to_string();
             return;
         };
-        if text.split_whitespace().count() != 3
+        if !(3..=4).contains(&words.len())
+            || points.len() != 3
             || !tfsim::SHIFT_START_RANGE.contains(&start)
             || !tfsim::SHIFT_END_RANGE.contains(&end)
             || end <= start
@@ -1783,9 +1792,18 @@ impl<S: SysfsIo> App<S> {
         }
         let outcome = tfsim::set_leds_shift_start_in(&self.tf_conf, start)
             .and_then(|()| tfsim::set_leds_shift_end_in(&self.tf_conf, end))
-            .and_then(|()| tfsim::set_leds_shift_flash_in(&self.tf_conf, flash));
-        let flash_text = if flash == 0 { "no flash".to_string() } else { format!("flash {flash}%") };
-        self.tf_report(&format!("shift lights {start}% to {end}%, {flash_text}"), outcome);
+            .and_then(|()| tfsim::set_leds_shift_flash_in(&self.tf_conf, flash))
+            .and_then(|()| tfsim::set_leds_shift_flash_rate_in(&self.tf_conf, rate));
+        let pct = tfsim::format_tenths;
+        let flash_text = if flash == 0 {
+            "no flash".to_string()
+        } else {
+            format!("flash {}% at {rate}/s", pct(flash))
+        };
+        self.tf_report(
+            &format!("shift lights {}% to {}%, {flash_text}", pct(start), pct(end)),
+            outcome,
+        );
     }
 
     /// Flip tf-sim's master switch (the Setup view's `m`).
@@ -1966,8 +1984,8 @@ impl<S: SysfsIo> App<S> {
             }
             return;
         }
-        // The shift lights' three percentages share one line: digits and
-        // spaces only, all three checked together on Enter.
+        // The shift lights' points share one line: digits, decimal points
+        // and spaces only, all checked together on Enter.
         if let Some(draft) = self.tf_shift_edit.as_mut() {
             match key {
                 Enter => {
@@ -1979,7 +1997,7 @@ impl<S: SysfsIo> App<S> {
                 Backspace => {
                     draft.pop();
                 }
-                Char(c) if c.is_ascii_digit() || c == ' ' => draft.push(c),
+                Char(c) if c.is_ascii_digit() || c == ' ' || c == '.' => draft.push(c),
                 _ => {}
             }
             return;
@@ -2886,10 +2904,11 @@ impl<S: SysfsIo> App<S> {
                 }
                 Char('i') if inside && section == SetupSection::SimTf => {
                     self.tf_shift_edit = Some(format!(
-                        "{} {} {}",
-                        self.tf_cfg.leds_shift_start,
-                        self.tf_cfg.leds_shift_end,
-                        self.tf_cfg.leds_shift_flash
+                        "{} {} {} {}",
+                        tfsim::format_tenths(self.tf_cfg.leds_shift_start),
+                        tfsim::format_tenths(self.tf_cfg.leds_shift_end),
+                        tfsim::format_tenths(self.tf_cfg.leds_shift_flash),
+                        self.tf_cfg.leds_shift_flash_rate
                     ));
                 }
                 Char('d') if inside && section == SetupSection::SimTf => {
@@ -5196,7 +5215,7 @@ mod tests {
 
         let type_line = |a: &mut App<_>, text: &str| {
             a.on_key(KeyCode::Char('i'));
-            for _ in 0..12 {
+            for _ in 0..20 {
                 a.on_key(KeyCode::Backspace);
             }
             for c in text.chars() {
@@ -5205,22 +5224,30 @@ mod tests {
             a.on_key(KeyCode::Enter);
         };
         a.on_key(KeyCode::Char('i'));
-        assert_eq!(a.tf_shift_edit.as_deref(), Some("80 100 0"), "the current values seed it");
+        assert_eq!(a.tf_shift_edit.as_deref(), Some("80 100 0 4"), "the current values seed it");
         a.on_key(KeyCode::Esc);
 
         type_line(&mut a, "88 94 96");
         assert!(a.tf_shift_edit.is_none(), "Enter closes the editor");
         let c = &a.tf_cfg;
-        assert_eq!((c.leds_shift_start, c.leds_shift_end, c.leds_shift_flash), (88, 94, 96));
+        assert_eq!((c.leds_shift_start, c.leds_shift_end, c.leds_shift_flash), (880, 940, 960));
+        assert_eq!(c.leds_shift_flash_rate, 4, "three numbers leave the rate alone");
+
+        // Decimals, and the optional fourth number.
+        type_line(&mut a, "88 93.5 94.1 6");
+        let c = &a.tf_cfg;
+        assert_eq!((c.leds_shift_start, c.leds_shift_end, c.leds_shift_flash), (880, 935, 941));
+        assert_eq!(c.leds_shift_flash_rate, 6);
 
         // Refused whole: an end below the start, a value out of range, a
-        // missing number. Nothing of the line is written.
-        for bad in ["90 85 0", "40 94 96", "88 94", "88 94 30"] {
+        // missing number, a rate out of range, a fifth number. Nothing of
+        // the line is written.
+        for bad in ["90 85 0", "40 94 96", "88 94", "88 94 30", "88 94 96 0", "88 94 96 11", "88 94 96 5 1", "88 9.4.1 96"] {
             type_line(&mut a, bad);
             let c = &a.tf_cfg;
             assert_eq!(
-                (c.leds_shift_start, c.leds_shift_end, c.leds_shift_flash),
-                (88, 94, 96),
+                (c.leds_shift_start, c.leds_shift_end, c.leds_shift_flash, c.leds_shift_flash_rate),
+                (880, 935, 941, 6),
                 "{bad:?} must not write"
             );
             assert!(a.status.contains("start end flash"), "status: {}", a.status);

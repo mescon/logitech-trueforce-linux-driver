@@ -737,17 +737,20 @@ pub fn run(cfg: &Config) -> Result<()> {
 
     // Said at start because the two mappings look alike at high revs and
     // nothing else tells a user which one a running daemon picked up.
-    if let (true, crate::leds::RevMapping::Shift { start_pct, end_pct, flash_pct }) =
+    if let (true, crate::leds::RevMapping::Shift { start, end, flash, flash_rate }) =
         (cfg.leds, cfg.rev_mapping())
     {
-        let flash = match flash_pct {
+        let pct = crate::leds::format_tenths;
+        let flash = match flash {
             0 => "no flash".to_string(),
-            pct => format!("flashing from {pct}%"),
+            at => format!("flashing from {}%, {flash_rate} times a second", pct(at)),
         };
         eprintln!(
-            "logi-tf-sim: rev display in shift mode: dark below {start_pct}% of the redline, \
-             full at {end_pct}%, {flash} (leds.mode, leds.shift_start, leds.shift_end, \
-             leds.shift_flash)"
+            "logi-tf-sim: rev display in shift mode: dark below {}% of the redline, \
+             full at {}%, {flash} (leds.mode, leds.shift_start, leds.shift_end, \
+             leds.shift_flash, leds.shift_flash_rate)",
+            pct(start),
+            pct(end)
         );
     }
 
