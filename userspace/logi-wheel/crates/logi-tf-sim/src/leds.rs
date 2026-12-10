@@ -100,31 +100,9 @@ pub fn shift_flash_half_period(rate: u8) -> Duration {
     Duration::from_micros(500_000 / u64::from(rate))
 }
 
-/// A percentage of the redline as the config file spells it ("88" or
-/// "88.5"), in tenths of a percent. More decimals are rounded to the
-/// nearest tenth; anything that is not a plain non-negative number is
-/// refused.
-pub fn parse_tenths(raw: &str) -> Option<u16> {
-    let raw = raw.trim();
-    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
-        return None;
-    }
-    let v: f32 = raw.parse().ok()?;
-    if !v.is_finite() || v > 1000.0 {
-        return None;
-    }
-    Some((v * 10.0).round() as u16)
-}
-
-/// The inverse of [`parse_tenths`]: "88" for a whole percent, "88.5"
-/// otherwise, so a file that never used a decimal keeps reading the same.
-pub fn format_tenths(tenths: u16) -> String {
-    if tenths % 10 == 0 {
-        format!("{}", tenths / 10)
-    } else {
-        format!("{}.{}", tenths / 10, tenths % 10)
-    }
-}
+// The percentages' text form ("88" or "88.5", held in tenths of a
+// percent) is the front-ends' too, so there is one copy of it.
+pub use logi_wheel_core::tfsim::{format_tenths, parse_tenths};
 
 /// The rev level for `rpm` out of `max_rpm`: `round(10 * rpm / max_rpm)`
 /// clamped to 0-10. A zero (or negative, or NaN) `max_rpm` reads as 0 so

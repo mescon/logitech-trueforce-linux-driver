@@ -354,13 +354,6 @@ fn the_shift_light_ranges_match_the_daemons() {
         leds::SHIFT_FLASH_RATE_MIN..=leds::SHIFT_FLASH_RATE_MAX
     );
     assert_eq!(tfsim::DEFAULT_SHIFT_FLASH_RATE, leds::SHIFT_FLASH_RATE_DEFAULT);
-    // The two copies of the percentage grammar agree, both ways.
-    for raw in ["88", "88.5", " 93.46 ", "0", "", "abc", "-5", "1e2", "88,5", "5000"] {
-        assert_eq!(tfsim::parse_tenths(raw), leds::parse_tenths(raw), "{raw:?}");
-    }
-    for t in [0u16, 500, 885, 1000] {
-        assert_eq!(tfsim::format_tenths(t), leds::format_tenths(t));
-    }
 
     // And a front-end session's values reach the daemon's reader.
     let tree = TempTree::new();

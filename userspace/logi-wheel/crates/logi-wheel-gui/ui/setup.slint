@@ -117,6 +117,56 @@ component NudgeButton inherits Rectangle {
     }
 }
 
+// A percentage of the redline to one decimal: label, slider, the value as
+// text, and - and + for the 0.1% steps a drag cannot land on. `tenths` is
+// the value in tenths of a percent and only seeds the slider; `changed`
+// reports every committed value the same way.
+component TenthsRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <float> minimum;
+    in property <float> maximum;
+    in property <int> tenths;
+    callback changed(int);
+    spacing: 8px;
+    Text {
+        width: 70px;
+        text: root.label;
+        font-size: 12px;
+        vertical-alignment: center;
+        color: Theme.text-color;
+    }
+    slider := Slider {
+        horizontal-stretch: 1;
+        minimum: root.minimum;
+        maximum: root.maximum;
+        step: 0.1;
+        value: root.tenths / 10;
+        released(v) => { root.changed(round(v * 10)); }
+    }
+    Text {
+        width: 48px;
+        text: floor(round(slider.value * 10) / 10) + "." + Math.mod(round(slider.value * 10), 10) + "%";
+        font-size: 12px;
+        vertical-alignment: center;
+        horizontal-alignment: right;
+        color: Theme.muted-text-color;
+    }
+    NudgeButton {
+        text: "-";
+        clicked => {
+            slider.value = max(root.minimum, (round(slider.value * 10) - 1) / 10);
+            root.changed(round(slider.value * 10));
+        }
+    }
+    NudgeButton {
+        text: "+";
+        clicked => {
+            slider.value = min(root.maximum, (round(slider.value * 10) + 1) / 10);
+            root.changed(round(slider.value * 10));
+        }
+    }
+}
+
 component AccordionSection inherits Rectangle {
     in property <string> title;
     in property <string> summary;
@@ -298,10 +348,6 @@ export component Setup inherits Rectangle {
     property <bool> rev-shift-on: root.tf-leds-shift;
     property <bool> rev-flash-on: root.tf-shift-flash > 0;
     property <int> rev-flash-at: root.tf-shift-flash > 0 ? root.tf-shift-flash : 960;
-    // Tenths of a percent as text, always with its decimal: "88.0".
-    pure function tenths-text(t: int) -> string {
-        return floor(t / 10) + "." + Math.mod(t, 10);
-    }
     // The effects layer: master switch plus one row per haptic layer.
     in property <bool> tf-effects: true;
     // The base's screen as a dashboard: switch and template from
@@ -1007,85 +1053,19 @@ export component Setup inherits Rectangle {
                             root.tf-set-leds-shift(self.checked);
                         }
                     }
-                    if root.rev-leds-on && root.rev-shift-on: HorizontalLayout {
-                        spacing: 8px;
-                        Text {
-                            width: 70px;
-                            text: "First light";
-                            font-size: 12px;
-                            vertical-alignment: center;
-                            color: Theme.text-color;
-                        }
-                        shift-start-slider := Slider {
-                            horizontal-stretch: 1;
-                            minimum: 50;
-                            maximum: 95;
-                            step: 0.1;
-                            value: root.tf-shift-start / 10;
-                            released(v) => { root.tf-set-shift-start(round(v * 10)); }
-                        }
-                        Text {
-                            width: 48px;
-                            text: root.tenths-text(round(shift-start-slider.value * 10)) + "%";
-                            font-size: 12px;
-                            vertical-alignment: center;
-                            horizontal-alignment: right;
-                            color: Theme.muted-text-color;
-                        }
-                        NudgeButton {
-                            text: "-";
-                            clicked => {
-                                shift-start-slider.value = max(50, (round(shift-start-slider.value * 10) - 1) / 10);
-                                root.tf-set-shift-start(round(shift-start-slider.value * 10));
-                            }
-                        }
-                        NudgeButton {
-                            text: "+";
-                            clicked => {
-                                shift-start-slider.value = min(95, (round(shift-start-slider.value * 10) + 1) / 10);
-                                root.tf-set-shift-start(round(shift-start-slider.value * 10));
-                            }
-                        }
+                    if root.rev-leds-on && root.rev-shift-on: TenthsRow {
+                        label: "First light";
+                        minimum: 50;
+                        maximum: 95;
+                        tenths: root.tf-shift-start;
+                        changed(t) => { root.tf-set-shift-start(t); }
                     }
-                    if root.rev-leds-on && root.rev-shift-on: HorizontalLayout {
-                        spacing: 8px;
-                        Text {
-                            width: 70px;
-                            text: "All lit";
-                            font-size: 12px;
-                            vertical-alignment: center;
-                            color: Theme.text-color;
-                        }
-                        shift-end-slider := Slider {
-                            horizontal-stretch: 1;
-                            minimum: 51;
-                            maximum: 100;
-                            step: 0.1;
-                            value: root.tf-shift-end / 10;
-                            released(v) => { root.tf-set-shift-end(round(v * 10)); }
-                        }
-                        Text {
-                            width: 48px;
-                            text: root.tenths-text(round(shift-end-slider.value * 10)) + "%";
-                            font-size: 12px;
-                            vertical-alignment: center;
-                            horizontal-alignment: right;
-                            color: Theme.muted-text-color;
-                        }
-                        NudgeButton {
-                            text: "-";
-                            clicked => {
-                                shift-end-slider.value = max(51, (round(shift-end-slider.value * 10) - 1) / 10);
-                                root.tf-set-shift-end(round(shift-end-slider.value * 10));
-                            }
-                        }
-                        NudgeButton {
-                            text: "+";
-                            clicked => {
-                                shift-end-slider.value = min(100, (round(shift-end-slider.value * 10) + 1) / 10);
-                                root.tf-set-shift-end(round(shift-end-slider.value * 10));
-                            }
-                        }
+                    if root.rev-leds-on && root.rev-shift-on: TenthsRow {
+                        label: "All lit";
+                        minimum: 51;
+                        maximum: 100;
+                        tenths: root.tf-shift-end;
+                        changed(t) => { root.tf-set-shift-end(t); }
                     }
                     if root.rev-leds-on && root.rev-shift-on: Switch {
                         text: "Flash all lights at the top";
@@ -1095,45 +1075,12 @@ export component Setup inherits Rectangle {
                             root.tf-set-shift-flash(self.checked ? root.rev-flash-at : 0);
                         }
                     }
-                    if root.rev-leds-on && root.rev-shift-on && root.rev-flash-on: HorizontalLayout {
-                        spacing: 8px;
-                        Text {
-                            width: 70px;
-                            text: "Flash from";
-                            font-size: 12px;
-                            vertical-alignment: center;
-                            color: Theme.text-color;
-                        }
-                        flash-slider := Slider {
-                            horizontal-stretch: 1;
-                            minimum: 51;
-                            maximum: 100;
-                            step: 0.1;
-                            value: root.rev-flash-at / 10;
-                            released(v) => { root.rev-flash-at = round(v * 10); root.tf-set-shift-flash(round(v * 10)); }
-                        }
-                        Text {
-                            width: 48px;
-                            text: root.tenths-text(round(flash-slider.value * 10)) + "%";
-                            font-size: 12px;
-                            vertical-alignment: center;
-                            horizontal-alignment: right;
-                            color: Theme.muted-text-color;
-                        }
-                        NudgeButton {
-                            text: "-";
-                            clicked => {
-                                flash-slider.value = max(51, (round(flash-slider.value * 10) - 1) / 10);
-                                root.rev-flash-at = round(flash-slider.value * 10); root.tf-set-shift-flash(round(flash-slider.value * 10));
-                            }
-                        }
-                        NudgeButton {
-                            text: "+";
-                            clicked => {
-                                flash-slider.value = min(100, (round(flash-slider.value * 10) + 1) / 10);
-                                root.rev-flash-at = round(flash-slider.value * 10); root.tf-set-shift-flash(round(flash-slider.value * 10));
-                            }
-                        }
+                    if root.rev-leds-on && root.rev-shift-on && root.rev-flash-on: TenthsRow {
+                        label: "Flash from";
+                        minimum: 51;
+                        maximum: 100;
+                        tenths: root.rev-flash-at;
+                        changed(t) => { root.rev-flash-at = t; root.tf-set-shift-flash(t); }
                     }
                     if root.rev-leds-on && root.rev-shift-on && root.rev-flash-on: HorizontalLayout {
                         spacing: 8px;
