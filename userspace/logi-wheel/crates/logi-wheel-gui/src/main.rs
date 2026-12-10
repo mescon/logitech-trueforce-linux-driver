@@ -1355,6 +1355,7 @@ fn main() -> Result<(), slint::PlatformError> {
         app.set_setup_tf_shift_start(i32::from(cfg.leds_shift_start));
         app.set_setup_tf_shift_end(i32::from(cfg.leds_shift_end));
         app.set_setup_tf_shift_flash(i32::from(cfg.leds_shift_flash));
+        app.set_setup_tf_shift_flash_rate(i32::from(cfg.leds_shift_flash_rate));
         app.set_setup_tf_screen(cfg.screen);
         app.set_setup_tf_screen_template(cfg.screen_template.as_str().into());
         app.set_setup_tf_effects(cfg.effects);
@@ -2999,9 +3000,9 @@ fn main() -> Result<(), slint::PlatformError> {
             );
         });
     }
-    // The rev lights under logi-tf-sim: on/off, the style, and the shift
-    // lights' three percentages. The setters clamp; the cast only has to
-    // survive a slider's range.
+    // The rev lights under logi-tf-sim: on/off, the style, the shift
+    // lights' three points (in tenths of a percent) and their flash rate.
+    // The setters clamp; the cast only has to survive a slider's range.
     {
         let app_weak = app.as_weak();
         app.on_setup_tf_set_leds(move |v| {
@@ -3023,7 +3024,7 @@ fn main() -> Result<(), slint::PlatformError> {
         app.on_setup_tf_set_shift_start(move |v| {
             let Some(app) = app_weak.upgrade() else { return };
             let path = logi_wheel_core::tfsim::default_path();
-            report_tf_write(&app, logi_wheel_core::tfsim::set_leds_shift_start_in(&path, v.clamp(0, 100) as u8));
+            report_tf_write(&app, logi_wheel_core::tfsim::set_leds_shift_start_in(&path, v.clamp(0, 1000) as u16));
         });
     }
     {
@@ -3031,7 +3032,7 @@ fn main() -> Result<(), slint::PlatformError> {
         app.on_setup_tf_set_shift_end(move |v| {
             let Some(app) = app_weak.upgrade() else { return };
             let path = logi_wheel_core::tfsim::default_path();
-            report_tf_write(&app, logi_wheel_core::tfsim::set_leds_shift_end_in(&path, v.clamp(0, 100) as u8));
+            report_tf_write(&app, logi_wheel_core::tfsim::set_leds_shift_end_in(&path, v.clamp(0, 1000) as u16));
         });
     }
     {
@@ -3039,7 +3040,15 @@ fn main() -> Result<(), slint::PlatformError> {
         app.on_setup_tf_set_shift_flash(move |v| {
             let Some(app) = app_weak.upgrade() else { return };
             let path = logi_wheel_core::tfsim::default_path();
-            report_tf_write(&app, logi_wheel_core::tfsim::set_leds_shift_flash_in(&path, v.clamp(0, 100) as u8));
+            report_tf_write(&app, logi_wheel_core::tfsim::set_leds_shift_flash_in(&path, v.clamp(0, 1000) as u16));
+        });
+    }
+    {
+        let app_weak = app.as_weak();
+        app.on_setup_tf_set_shift_flash_rate(move |v| {
+            let Some(app) = app_weak.upgrade() else { return };
+            let path = logi_wheel_core::tfsim::default_path();
+            report_tf_write(&app, logi_wheel_core::tfsim::set_leds_shift_flash_rate_in(&path, v.clamp(1, 10) as u8));
         });
     }
     {

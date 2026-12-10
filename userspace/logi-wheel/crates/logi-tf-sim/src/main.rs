@@ -46,7 +46,9 @@ config: ~/.config/logi-wheel/tf-sim.conf (key=value)
   leds.shift_start=50-95 (percent of the redline where the shift mode's
   lights begin; default 80), leds.shift_end=51-100 (where they are all
   lit; default 100), leds.shift_flash=0|51-100 (from where they flash;
-  default 0, never), port.codemasters=, port.pcars=,
+  default 0, never), leds.shift_flash_rate=1-10 (flashes per second;
+  default 4); the three percentages take one decimal, e.g. 93.5,
+  port.codemasters=, port.pcars=,
   port.beamng=, port.relay=, game.<id>.enabled=0|1, game.<id>.intensity=0-100,
   g923.ffb_invert=0|1 (G923 FFB-mirror sign, hardware-calibrated; default
   1/inverted, set 0 only if your unit pushes the wrong way)

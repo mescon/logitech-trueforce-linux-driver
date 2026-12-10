@@ -1136,16 +1136,23 @@ fn setup_sections<S: SysfsIo>(
                     } else if !app.tf_cfg.leds_shift && app.tf_shift_edit.is_none() {
                         rev.push(Span::raw("full bar"));
                     } else {
+                        let pct = logi_wheel_core::tfsim::format_tenths;
                         let flash = match app.tf_cfg.leds_shift_flash {
                             0 => "no flash".to_string(),
-                            pct => format!("flash from {pct}%"),
+                            at => format!(
+                                "flash from {}% at {}/s",
+                                pct(at),
+                                app.tf_cfg.leds_shift_flash_rate
+                            ),
                         };
                         rev.push(Span::raw("shift lights   start end flash: "));
                         rev.push(draft_or(
                             &app.tf_shift_edit,
                             format!(
                                 "{}% {}% {}",
-                                app.tf_cfg.leds_shift_start, app.tf_cfg.leds_shift_end, flash
+                                pct(app.tf_cfg.leds_shift_start),
+                                pct(app.tf_cfg.leds_shift_end),
+                                flash
                             ),
                         ));
                     }

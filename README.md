@@ -610,14 +610,16 @@ to add a game yourself, are in [docs/LAUNCH_OPTIONS.md](docs/LAUNCH_OPTIONS.md).
 
   The rev lights fill as one bar across the whole rev range by default.
   `leds.mode=shift` in `tf-sim.conf` makes them work like shift lights
-  instead: dark for most of the range, then filling near the top. Three
-  more keys tune it, each in percent of the redline:
+  instead: dark for most of the range, then filling near the top. Four
+  more keys tune it. The first three are in percent of the redline and
+  take one decimal, such as `93.5`:
 
   | Key | Range | Default | Meaning |
   |---|---|---|---|
   | `leds.shift_start` | 50 to 95 | 80 | The first light comes on here. |
   | `leds.shift_end` | 51 to 100 | 100 | All lights are on from here. Lower it if the wheel fills later than the game's own shift lights. |
   | `leds.shift_flash` | 0, or 51 to 100 | 0 | All lights flash from here. 0 means never. |
+  | `leds.shift_flash_rate` | 1 to 10 | 4 | How many times a second they flash. |
 
   So `leds.shift_start=88`, `leds.shift_end=94` and `leds.shift_flash=96`
   light the first LED at 88% of the redline, all of them at 94%, and flash
@@ -626,8 +628,10 @@ to add a game yourself, are in [docs/LAUNCH_OPTIONS.md](docs/LAUNCH_OPTIONS.md).
   start the game again, after changing any of them.
 
   Both apps have these on the Setup page, under Simulated TrueForce: the
-  window has a switch and sliders, the terminal app uses `n` (lights on or
-  off), `f` (full bar or shift lights) and `i` (the three percentages).
+  window has switches and sliders, with `-` and `+` buttons that move a
+  value by 0.1%. The terminal app uses `n` (lights on or off), `f` (full
+  bar or shift lights) and `i` (the three percentages on one line, with
+  the flash rate as an optional fourth number, such as `88 93.5 94 6`).
 
   The base's screen can show the car while a session runs, from the same
   telemetry as the rev lights. Turn on the screen switch on the Setup page

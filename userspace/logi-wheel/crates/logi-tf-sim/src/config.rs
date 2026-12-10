@@ -116,15 +116,18 @@ pub struct Config {
     /// the shift-light style that stays dark until `leds.shift_start`
     /// percent of the redline. See [`crate::leds::RevMapping`].
     pub leds_shift: bool,
-    /// Where the shift mapping's band opens, in percent of the redline
-    /// (50-95). Only read while `leds_shift` is set.
-    pub leds_shift_start: u8,
+    /// Where the shift mapping's band opens, in TENTHS of a percent of
+    /// the redline (500-950; the file says `80` or `80.5`). Only read
+    /// while `leds_shift` is set.
+    pub leds_shift_start: u16,
     /// Where the shift mapping's display is full, in percent of the
     /// redline (51-100). The redline itself by default.
-    pub leds_shift_end: u8,
+    pub leds_shift_end: u16,
     /// From what percent of the redline the shift mapping flashes the
     /// whole display (51-100); 0, the default, never flashes.
-    pub leds_shift_flash: u8,
+    pub leds_shift_flash: u16,
+    /// How many times a second the shift mapping's flash blinks (1-10).
+    pub leds_shift_flash_rate: u8,
     /// Whether the haptic layers beyond the engine note are mixed in.
     ///
     /// Off is the pre-effects behaviour: engine only. It exists because the
@@ -220,6 +223,7 @@ impl Default for Config {
             leds_shift_start: crate::leds::SHIFT_START_DEFAULT,
             leds_shift_end: crate::leds::SHIFT_END_DEFAULT,
             leds_shift_flash: 0,
+            leds_shift_flash_rate: crate::leds::SHIFT_FLASH_RATE_DEFAULT,
             codemasters_port: codemasters::DEFAULT_PORT,
             pcars_port: pcars::DEFAULT_PORT,
             beamng_port: beamng::DEFAULT_PORT,
@@ -399,14 +403,14 @@ fn apply_line(cfg: &mut Config, key: &str, raw: &str) -> bool {
         },
         "leds.shift_start" => {
             let range = crate::leds::SHIFT_START_MIN..=crate::leds::SHIFT_START_MAX;
-            let Some(v) = raw.trim().parse::<u8>().ok().filter(|v| range.contains(v)) else {
+            let Some(v) = crate::leds::parse_tenths(raw).filter(|v| range.contains(v)) else {
                 return false;
             };
             cfg.leds_shift_start = v;
         }
         "leds.shift_end" => {
             let range = crate::leds::SHIFT_END_MIN..=crate::leds::SHIFT_END_MAX;
-            let Some(v) = raw.trim().parse::<u8>().ok().filter(|v| range.contains(v)) else {
+            let Some(v) = crate::leds::parse_tenths(raw).filter(|v| range.contains(v)) else {
                 return false;
             };
             cfg.leds_shift_end = v;
@@ -414,11 +418,18 @@ fn apply_line(cfg: &mut Config, key: &str, raw: &str) -> bool {
         "leds.shift_flash" => {
             let range = crate::leds::SHIFT_FLASH_MIN..=crate::leds::SHIFT_FLASH_MAX;
             let Some(v) =
-                raw.trim().parse::<u8>().ok().filter(|v| *v == 0 || range.contains(v))
+                crate::leds::parse_tenths(raw).filter(|v| *v == 0 || range.contains(v))
             else {
                 return false;
             };
             cfg.leds_shift_flash = v;
+        }
+        "leds.shift_flash_rate" => {
+            let range = crate::leds::SHIFT_FLASH_RATE_MIN..=crate::leds::SHIFT_FLASH_RATE_MAX;
+            let Some(v) = raw.trim().parse::<u8>().ok().filter(|v| range.contains(v)) else {
+                return false;
+            };
+            cfg.leds_shift_flash_rate = v;
         }
         "port.codemasters" => {
             let Ok(v) = raw.parse::<u16>() else { return false };
@@ -501,9 +512,10 @@ impl Config {
     pub fn rev_mapping(&self) -> crate::leds::RevMapping {
         if self.leds_shift {
             crate::leds::RevMapping::Shift {
-                start_pct: self.leds_shift_start,
-                end_pct: self.leds_shift_end,
-                flash_pct: self.leds_shift_flash,
+                start: self.leds_shift_start,
+                end: self.leds_shift_end,
+                flash: self.leds_shift_flash,
+                flash_rate: self.leds_shift_flash_rate,
             }
         } else {
             crate::leds::RevMapping::Bar
@@ -568,9 +580,11 @@ impl Config {
         out.push_str(&format!("cylinders={}\n", self.cylinders));
         out.push_str(&format!("leds={}\n", u8::from(self.leds)));
         out.push_str(&format!("leds.mode={}\n", if self.leds_shift { "shift" } else { "bar" }));
-        out.push_str(&format!("leds.shift_start={}\n", self.leds_shift_start));
-        out.push_str(&format!("leds.shift_end={}\n", self.leds_shift_end));
-        out.push_str(&format!("leds.shift_flash={}\n", self.leds_shift_flash));
+        let pct = crate::leds::format_tenths;
+        out.push_str(&format!("leds.shift_start={}\n", pct(self.leds_shift_start)));
+        out.push_str(&format!("leds.shift_end={}\n", pct(self.leds_shift_end)));
+        out.push_str(&format!("leds.shift_flash={}\n", pct(self.leds_shift_flash)));
+        out.push_str(&format!("leds.shift_flash_rate={}\n", self.leds_shift_flash_rate));
         out.push_str(&format!("screen={}\n", u8::from(self.screen)));
         out.push_str(&format!("screen.template={}\n", self.screen_template));
         out.push_str(&format!("port.codemasters={}\n", self.codemasters_port));
@@ -662,9 +676,12 @@ mod tests {
             cylinders: 8,
             leds: false,
             leds_shift: true,
-            leds_shift_start: 70,
-            leds_shift_end: 92,
-            leds_shift_flash: 97,
+            // One whole percent and two with a decimal: the writer has to
+            // print both spellings and the parser read both back.
+            leds_shift_start: 700,
+            leds_shift_end: 925,
+            leds_shift_flash: 971,
+            leds_shift_flash_rate: 7,
             effects: false,
             // Non-default on purpose: a round trip that lands on the default
             // cannot see a field the writer forgot.
@@ -689,8 +706,9 @@ mod tests {
         assert!(text.contains("leds=0\n"));
         assert!(text.contains("leds.mode=shift\n"));
         assert!(text.contains("leds.shift_start=70\n"));
-        assert!(text.contains("leds.shift_end=92\n"));
-        assert!(text.contains("leds.shift_flash=97\n"));
+        assert!(text.contains("leds.shift_end=92.5\n"));
+        assert!(text.contains("leds.shift_flash=97.1\n"));
+        assert!(text.contains("leds.shift_flash_rate=7\n"));
         assert!(text.contains("port.relay=20781\n"));
         assert!(text.contains("g923.ffb_invert=1\n"));
         assert!(text.contains("game.dirt-rally-2.intensity=80\n"));
@@ -924,13 +942,13 @@ mod tests {
         assert_eq!(Config::default().rev_mapping(), RevMapping::Bar);
 
         fs::write(&path, "leds.mode=shift\n").unwrap();
-        assert_eq!(Config::load_from(&path).rev_mapping(), RevMapping::Shift { start_pct: 80, end_pct: 100, flash_pct: 0 });
+        assert_eq!(Config::load_from(&path).rev_mapping(), RevMapping::Shift { start: 800, end: 1000, flash: 0, flash_rate: 4 });
 
         fs::write(&path, "leds.mode=shift\nleds.shift_start=65\n").unwrap();
-        assert_eq!(Config::load_from(&path).rev_mapping(), RevMapping::Shift { start_pct: 65, end_pct: 100, flash_pct: 0 });
+        assert_eq!(Config::load_from(&path).rev_mapping(), RevMapping::Shift { start: 650, end: 1000, flash: 0, flash_rate: 4 });
 
         fs::write(&path, "leds.mode=shift\nleds.shift_start=100\nleds.mode=dash\n").unwrap();
-        assert_eq!(Config::load_from(&path).rev_mapping(), RevMapping::Shift { start_pct: 80, end_pct: 100, flash_pct: 0 });
+        assert_eq!(Config::load_from(&path).rev_mapping(), RevMapping::Shift { start: 800, end: 1000, flash: 0, flash_rate: 4 });
 
         // The reporter's own example from #161, then values out of range.
         fs::write(
@@ -940,12 +958,29 @@ mod tests {
         .unwrap();
         assert_eq!(
             Config::load_from(&path).rev_mapping(),
-            RevMapping::Shift { start_pct: 88, end_pct: 94, flash_pct: 96 }
+            RevMapping::Shift { start: 880, end: 940, flash: 960, flash_rate: 4 }
+        );
+        // Decimals, and a flash rate; a rate out of range keeps the default.
+        fs::write(
+            &path,
+            "leds.mode=shift\nleds.shift_start=60.5\nleds.shift_end=93.4\nleds.shift_flash=93.9\n\
+             leds.shift_flash_rate=8\n",
+        )
+        .unwrap();
+        assert_eq!(
+            Config::load_from(&path).rev_mapping(),
+            RevMapping::Shift { start: 605, end: 934, flash: 939, flash_rate: 8 }
+        );
+        fs::write(&path, "leds.mode=shift\nleds.shift_flash_rate=0\nleds.shift_flash_rate=50\n")
+            .unwrap();
+        assert_eq!(
+            Config::load_from(&path).rev_mapping(),
+            RevMapping::Shift { start: 800, end: 1000, flash: 0, flash_rate: 4 }
         );
         fs::write(&path, "leds.mode=shift\nleds.shift_end=40\nleds.shift_flash=30\n").unwrap();
         assert_eq!(
             Config::load_from(&path).rev_mapping(),
-            RevMapping::Shift { start_pct: 80, end_pct: 100, flash_pct: 0 }
+            RevMapping::Shift { start: 800, end: 1000, flash: 0, flash_rate: 4 }
         );
 
         // A start with no mode changes nothing visible.
