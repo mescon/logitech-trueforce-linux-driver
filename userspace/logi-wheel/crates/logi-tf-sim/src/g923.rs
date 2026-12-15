@@ -24,13 +24,22 @@
 //! own. Skip that merge and the driver's steering-force FFB simply goes
 //! silent for as long as the stream runs.
 //!
+//! The firmware's condition effects (spring, damper, friction, inertia)
+//! are not in `ffb_output`. Drivers that publish `ffb_condition_output`
+//! compute an equivalent force in software, and it is merged the same way.
+//!
 //! # State machine
 //!
 //! ```text
-//! Streaming --(a tick's samples are all exactly 0.0 AND ffb_output == 0,
-//!              for IDLE_TIMEOUT)--> Idle
-//! Idle --(a nonzero sample or a nonzero ffb_output)--> Streaming
+//! Streaming --(a tick's samples are all exactly 0.0 for IDLE_TIMEOUT)--> Idle
+//! Idle --(a nonzero sample)--> Streaming
 //! ```
+//!
+//! Only the texture decides: with nothing to add, the motor goes back to
+//! the native engine, which plays every effect itself. On the way to Idle
+//! the writer also asks the driver to resend its slot commands
+//! (`ffb_resync`), since the wheel ignored them while it followed the
+//! stream.
 //!
 //! "Silence" here is literal: every sample in the tick's chunk reads
 //! exactly `0.0`, not merely quiet. [`crate::synth::EngineSynth`] keeps a
@@ -111,6 +120,10 @@ const HIDRAW_ROOT: &str = "/sys/class/hidraw";
 const HID_BUS_ROOT: &str = "/sys/bus/hid/devices";
 /// The kernel driver's read-only classic-FFB mirror attribute (interface 0).
 const FFB_OUTPUT_ATTR: &str = "ffb_output";
+/// The software condition-effect force, next to [`FFB_OUTPUT_ATTR`].
+const FFB_CONDITION_ATTR: &str = "ffb_condition_output";
+/// Write-only: makes the classic engine resend its slot commands.
+const FFB_RESYNC_ATTR: &str = "ffb_resync";
 
 /// Marker for "the driver's own engine is producing this wheel's force":
 /// one attribute from the direct-drive sysfs group, which only exists
@@ -169,9 +182,9 @@ pub const CENTER: u16 = 0x8000;
 /// Wire packet length.
 pub const PACKET_LEN: usize = 64;
 
-/// How long a tick's samples must all read exactly zero, together with a
-/// zero `ffb_output`, before [`G923Stream`] sends the stop template and
-/// stops streaming (see module docs).
+/// How long a tick's samples must all read exactly zero before
+/// [`G923Stream`] sends the stop template and stops streaming (see module
+/// docs).
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(5);
 /// Spacing between init packets, matching libtrueforce's `session.c`
 /// (the capture this was extracted from showed ~2-4 ms; below that risks
@@ -243,6 +256,10 @@ fn is_g923_pid(pid: u16) -> bool {
 pub struct G923Paths {
     pub hidraw: PathBuf,
     pub ffb_output: Option<PathBuf>,
+    /// `ffb_condition_output`, when the driver publishes it.
+    pub ffb_condition_output: Option<PathBuf>,
+    /// `ffb_resync`, when the driver offers it.
+    pub ffb_resync: Option<PathBuf>,
     /// True when this wheel's force feedback runs on the driver's own
     /// direct-drive engine, which splices the live force into whatever
     /// the stream owner writes. Nothing to mirror here, and nothing to
@@ -295,6 +312,8 @@ pub fn discover_at(hidraw_root: &Path, hid_bus_root: &Path) -> Option<G923Paths>
         return Some(G923Paths {
             hidraw: PathBuf::from("/dev").join(&*name),
             ffb_output: find_sibling_attr(&hid_device_dir, hid_bus_root, FFB_OUTPUT_ATTR),
+            ffb_condition_output: find_sibling_attr(&hid_device_dir, hid_bus_root, FFB_CONDITION_ATTR),
+            ffb_resync: find_sibling_attr(&hid_device_dir, hid_bus_root, FFB_RESYNC_ATTR),
             kernel_carries_force: find_sibling_attr(&hid_device_dir, hid_bus_root, DD_ENGINE_ATTR)
                 .is_some(),
         });
@@ -519,11 +538,35 @@ fn stop_packet(seq: u8) -> [u8; PACKET_LEN] {
 /// attribute was found at discovery time.
 struct FfbMirror {
     file: Option<File>,
+    condition: Option<File>,
+    resync: Option<PathBuf>,
 }
 
 impl FfbMirror {
+    #[cfg(test)]
     fn open(path: Option<&Path>) -> FfbMirror {
-        FfbMirror { file: path.and_then(|p| File::open(p).ok()) }
+        FfbMirror { file: path.and_then(|p| File::open(p).ok()), condition: None, resync: None }
+    }
+
+    fn from_paths(paths: &G923Paths) -> FfbMirror {
+        FfbMirror {
+            file: paths.ffb_output.as_deref().and_then(|p| File::open(p).ok()),
+            condition: paths.ffb_condition_output.as_deref().and_then(|p| File::open(p).ok()),
+            resync: paths.ffb_resync.clone(),
+        }
+    }
+
+    /// The force to merge: `ffb_output` plus `ffb_condition_output`.
+    fn read_total(&self) -> i32 {
+        self.read_raw().saturating_add(Self::read_file(self.condition.as_ref()))
+    }
+
+    /// Ask the driver to resend its slot commands. Best-effort: an old
+    /// driver has no such file, and the hand-back works without it.
+    fn resync(&self) {
+        if let Some(path) = &self.resync {
+            let _ = std::fs::write(path, b"1");
+        }
     }
 
     /// `pread`s the attribute (offset 0, no seek needed) and parses it as
@@ -533,7 +576,11 @@ impl FfbMirror {
     /// the safe direction to fail in (never invents force that is not
     /// there).
     fn read_raw(&self) -> i32 {
-        let Some(file) = &self.file else { return 0 };
+        Self::read_file(self.file.as_ref())
+    }
+
+    fn read_file(file: Option<&File>) -> i32 {
+        let Some(file) = file else { return 0 };
         let mut buf = [0u8; 16];
         let Ok(n) = file.read_at(&mut buf, 0) else { return 0 };
         std::str::from_utf8(&buf[..n]).ok().and_then(|s| s.trim().parse::<i32>().ok()).unwrap_or(0)
@@ -743,7 +790,9 @@ impl Writer {
 
     fn send_stop(&mut self) -> io::Result<()> {
         let seq = self.next_seq();
-        self.hidraw.write_all(&stop_packet(seq))
+        let sent = self.hidraw.write_all(&stop_packet(seq));
+        self.ffb.resync();
+        sent
     }
 
     /// Take up to [`NEW_PER_PACKET`] samples FIFO off `pending`, padding
@@ -780,9 +829,9 @@ impl Writer {
     /// sample chunk, run the idle policy, and either withhold, re-init, or
     /// build+write one sample packet. See the module docs' state machine.
     fn tick(&mut self, now: Instant) -> io::Result<()> {
-        let ffb_raw = self.ffb.read_raw();
+        let ffb_raw = self.ffb.read_total();
         let chunk = self.take_chunk();
-        let silent = ffb_raw == 0 && chunk.iter().all(|&s| s == 0.0);
+        let silent = chunk.iter().all(|&s| s == 0.0);
 
         match self.idle.tick(now, silent, IDLE_TIMEOUT) {
             IdleAction::Stream => {}
@@ -891,7 +940,7 @@ impl G923Stream {
 
     fn open_with_pacer(paths: &G923Paths, sign: Sign, pacer: impl Pacer + 'static) -> io::Result<G923Stream> {
         let hidraw = OpenOptions::new().read(true).write(true).open(&paths.hidraw)?;
-        Self::open_with_sink(hidraw, FfbMirror::open(paths.ffb_output.as_deref()), sign, pacer)
+        Self::open_with_sink(hidraw, FfbMirror::from_paths(paths), sign, pacer)
     }
 
     /// Common tail of [`open_with_pacer`](Self::open_with_pacer): build
@@ -1347,6 +1396,26 @@ mod tests {
         assert_eq!(FfbMirror::open(Some(&path)).read_raw(), 0);
     }
 
+    #[test]
+    fn ffb_mirror_adds_the_condition_force_when_published() {
+        let dir = tempdir();
+        let ffb = dir.join("ffb_output");
+        let cond = dir.join("ffb_condition_output");
+        std::fs::write(&ffb, "1000\n").unwrap();
+        std::fs::write(&cond, "-300\n").unwrap();
+        let paths = G923Paths {
+            hidraw: dir.join("hidraw"),
+            ffb_output: Some(ffb.clone()),
+            ffb_condition_output: Some(cond),
+            ffb_resync: None,
+            kernel_carries_force: false,
+        };
+        assert_eq!(FfbMirror::from_paths(&paths).read_total(), 700);
+
+        let old_driver = G923Paths { ffb_condition_output: None, ..paths };
+        assert_eq!(FfbMirror::from_paths(&old_driver).read_total(), 1000, "no condition file: ffb_output alone");
+    }
+
     // -- idle policy ------------------------------------------------------
 
     #[test]
@@ -1439,6 +1508,8 @@ mod tests {
         let paths = G923Paths {
             hidraw: hidraw.clone(),
             ffb_output: None,
+            ffb_condition_output: None,
+            ffb_resync: None,
             kernel_carries_force: false,
         };
         (hidraw, paths)
@@ -1541,6 +1612,40 @@ mod tests {
             after_idle.len() + INIT_LEN + PACKET_LEN,
             "resume re-sent the full init sequence plus one sample packet"
         );
+
+        drop(tick_tx);
+    }
+
+    #[test]
+    fn steering_force_alone_does_not_keep_the_stream_and_hand_back_resyncs() {
+        let (hidraw_path, mut paths) = temp_hidraw_paths();
+        let dir = hidraw_path.parent().unwrap().to_path_buf();
+        let ffb = dir.join("ffb_output");
+        let resync = dir.join("ffb_resync");
+        std::fs::write(&ffb, "4000\n").unwrap();
+        std::fs::write(&resync, "").unwrap();
+        paths.ffb_output = Some(ffb);
+        paths.ffb_resync = Some(resync.clone());
+        let (mut stream, tick_tx, ack_rx) = open_test(&paths, Sign::Normal).expect("open");
+        let t0 = Instant::now();
+
+        // Silent texture under a live steering force: the force is merged
+        // while streaming, but it does not hold the stream open.
+        stream.push(&[0.0; NEW_PER_PACKET]).unwrap();
+        tick_tx.send(t0).unwrap();
+        ack_rx.recv().unwrap();
+        let first = std::fs::read(&hidraw_path).unwrap();
+        let mut window = [CENTER; WINDOW];
+        slide_window(&mut window, &[i16_to_wire(4000); NEW_PER_PACKET]);
+        let seq0 = (TF_INIT_PACKET_COUNT as u16 + 1) as u8;
+        assert_eq!(&first[INIT_LEN..], &build_sample_packet(seq0, &window)[..], "force merged while streaming");
+
+        tick_tx.send(t0 + IDLE_TIMEOUT).unwrap();
+        ack_rx.recv().unwrap();
+        let after = std::fs::read(&hidraw_path).unwrap();
+        assert_eq!(after.len(), INIT_LEN + 2 * PACKET_LEN, "went idle despite the force");
+        assert_eq!(after[after.len() - PACKET_LEN + 4], 0x04, "with the stop template");
+        assert_eq!(std::fs::read(&resync).unwrap(), b"1", "and asked the driver to resend its slots");
 
         drop(tick_tx);
     }

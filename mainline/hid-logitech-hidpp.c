@@ -19203,6 +19203,13 @@ static int hidpp_event(struct hid_device *hdev, struct hid_field *field,
 	struct hidpp_device *hidpp = hid_get_drvdata(hdev);
 	struct hidpp_scroll_counter *counter;
 
+	/* Steering position for the classic engine; a no-op without one. */
+	if (usage->type == EV_ABS && usage->code == ABS_X &&
+	    (hdev->product == USB_DEVICE_ID_LOGITECH_G923_WHEEL ||
+	     hdev->product == USB_DEVICE_ID_LOGITECH_G923_PS_WHEEL))
+		dd_lg4ff_track_position(hdev, value, field->logical_minimum,
+					field->logical_maximum);
+
 	/*
 	 * Before the hidpp check on purpose: the pedals live on the wheel's
 	 * joystick interface, which carries no HID++ reports, so hidpp is
@@ -19674,6 +19681,9 @@ static int hidpp_dd_lg4ff_probe(struct hid_device *hdev)
 		hid_hw_stop(hdev);
 		return ret;
 	}
+
+	/* The settings files exist now; rerun udev's permission rule. */
+	hidpp_dd_sysfs_uevent_replay(hdev);
 
 	return 0;
 }
@@ -20380,6 +20390,8 @@ static const struct hid_usage_id hidpp_usages[] = {
 	 * six wheels and nothing else, and the hook returns immediately for
 	 * any product that is not a G923.
 	 */
+	/* G923 steering, for the classic engine's software condition force. */
+	{ HID_GD_X, EV_ABS, ABS_X },
 	{ HID_GD_Y, EV_ABS, ABS_Y },
 	{ HID_GD_Z, EV_ABS, ABS_Z },
 	{ HID_GD_RZ, EV_ABS, ABS_RZ },
