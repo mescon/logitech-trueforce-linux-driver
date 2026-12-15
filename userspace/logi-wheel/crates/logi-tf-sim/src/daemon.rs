@@ -457,9 +457,10 @@ pub(crate) fn captured_has_precedence(age: Option<Duration>) -> bool {
 /// this game's own zero, means every sample would be exactly zero, and a
 /// stream of zeroes is worth less than no stream at all (it arms the
 /// wheel's engine and holds the lease). The rev display is unaffected,
-/// which is the combination issue #59 asked for.
+/// which is the combination issue #59 asked for. Every layer at zero is
+/// the same silence.
 fn wants_haptics(cfg: &Config, id: &str) -> bool {
-    cfg.effective_intensity(id) > 0.0
+    cfg.effective_intensity(id) > 0.0 && cfg.any_layer_audible()
 }
 
 /// Whether the wheel this daemon would drive is a direct-drive one: the
@@ -854,8 +855,8 @@ pub fn run(cfg: &Config) -> Result<()> {
                                 );
                             } else {
                                 eprintln!(
-                                    "logi-tf-sim: rev display only ({id}): strength is zero, so the \
-                                     TrueForce stream stays closed"
+                                    "logi-tf-sim: rev display only ({id}): strength or every layer is \
+                                     zero, so the TrueForce stream stays closed"
                                 );
                             }
                             active = Some(Active {
@@ -1430,6 +1431,8 @@ mod ffb_mirror_guard_tests {
         let paths = g923::G923Paths {
             hidraw: std::path::PathBuf::from("/dev/null"),
             ffb_output: None,
+            ffb_condition_output: None,
+            ffb_resync: None,
             kernel_carries_force: false,
         };
         let Err(err) = open_g923(&cfg, &paths) else { panic!("must refuse") };
@@ -1453,6 +1456,8 @@ mod ffb_mirror_guard_tests {
         let paths = g923::G923Paths {
             hidraw: std::path::PathBuf::from("/dev/null"),
             ffb_output: None,
+            ffb_condition_output: None,
+            ffb_resync: None,
             kernel_carries_force: true,
         };
         let opened = open_g923(&cfg, &paths);
@@ -1482,6 +1487,8 @@ mod ffb_mirror_guard_tests {
         let paths = g923::G923Paths {
             hidraw: std::path::PathBuf::from("/dev/null"),
             ffb_output: None,
+            ffb_condition_output: None,
+            ffb_resync: None,
             kernel_carries_force: false,
         };
         let opened = open_g923(&cfg, &paths);
@@ -1530,6 +1537,18 @@ mod lights_only_tests {
         assert!(wants_haptics(&per_game, "dirt-rally-2"), "and only this game");
 
         assert!(wants_haptics(&Config::default(), "assetto"), "the default plays");
+
+        let mut silent_layers = Config { effects: false, ..Config::default() };
+        silent_layers.effect_gains.set(crate::effects::EffectId::Engine, 0);
+        silent_layers.effect_gains.set(crate::effects::EffectId::Abs, 50);
+        assert!(!wants_haptics(&silent_layers, "assetto"), "engine zero with effects off is silence");
+        silent_layers.effects = true;
+        assert!(wants_haptics(&silent_layers, "assetto"), "an audible layer with effects on plays");
+        for id in crate::effects::EffectId::ALL {
+            silent_layers.effect_gains.set(id, 0);
+        }
+        silent_layers.effect_gains.set(crate::effects::EffectId::Airborne, 80);
+        assert!(!wants_haptics(&silent_layers, "assetto"), "airborne alone only quiets the road");
         // A native-TrueForce title on a direct-drive wheel: never haptics,
         // whatever the strength; the same title on a G923 gets them. Routed
         // through the `_in` form with an empty temp dir throughout, so a

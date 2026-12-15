@@ -177,6 +177,7 @@ pub fn attr_group(attr: &str) -> &'static str {
         // rows at a time).
         "range" => "ROTATION",
         "gain" | "autocenter" => "STRENGTH",
+        "spring_level" | "damper_level" => "GAME EFFECTS",
         "combine_pedals" => "GENERAL",
         _ => "",
     }

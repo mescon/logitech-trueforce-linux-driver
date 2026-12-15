@@ -118,7 +118,17 @@ pub fn report() -> String {
                     // pedals, which is most of what that wheel has.
                     .filter(|a| {
                         a.starts_with("wheel_")
-                            || matches!(a.as_str(), "range" | "gain" | "autocenter" | "combine_pedals")
+                            || matches!(
+                                a.as_str(),
+                                "range"
+                                    | "gain"
+                                    | "autocenter"
+                                    | "combine_pedals"
+                                    | "spring_level"
+                                    | "damper_level"
+                                    | "ffb_output"
+                                    | "ffb_condition_output"
+                            )
                     })
                     .collect())
                 .unwrap_or_default();
