@@ -174,7 +174,6 @@ struct dd_lg4ff_device_entry {
 	s32 ffb_condition_output;
 	u32 spring_level;	/* percent, 0-100 */
 	u32 damper_level;	/* percent, 0-100 */
-	u32 friction_level;	/* percent, 0-100 */
 	int resync;		/* ffb_resync: resend all slots next tick */
 	/* Steering axis 0..65535 and its arrival time, paired by the seqcount. */
 	u16 wheel_pos;
@@ -838,8 +837,8 @@ static __always_inline int dd_lg4ff_timer(struct dd_lg4ff_device_entry *entry)
 				if (state->slot != 0) {
 					dd_lg4ff_calculate_spring(state, &parameters[state->slot]);
 					if (have_pos)
-						condition_sum += dd_lg4ff_condition_software(FF_SPRING,
-							&state->effect.u.condition[0],
+						condition_sum += dd_lg4ff_condition_software(
+							FF_SPRING, &state->effect.u.condition[0],
 							wheel_pos_signed, wheel_vel,
 							spring_level, damper_level);
 				}
@@ -850,8 +849,8 @@ static __always_inline int dd_lg4ff_timer(struct dd_lg4ff_device_entry *entry)
 				if (state->slot != 0) {
 					dd_lg4ff_calculate_resistance(state, &parameters[state->slot]);
 					if (have_pos)
-						condition_sum += dd_lg4ff_condition_software(state->effect.type,
-							&state->effect.u.condition[0],
+						condition_sum += dd_lg4ff_condition_software(
+							state->effect.type, &state->effect.u.condition[0],
 							wheel_pos_signed, wheel_vel,
 							spring_level, damper_level);
 				}
@@ -877,7 +876,7 @@ static __always_inline int dd_lg4ff_timer(struct dd_lg4ff_device_entry *entry)
 				parameters[i].clip = parameters[i].clip * damper_level / 100;
 				break;
 			case FF_FRICTION:
-				parameters[i].clip = parameters[i].clip * READ_ONCE(entry->friction_level) / 100;
+				parameters[i].clip = parameters[i].clip * dd_lg4ff_friction_level / 100;
 				break;
 		}
 		parameters[i].clip = parameters[i].clip * gain / 0xffff;
@@ -2065,7 +2064,6 @@ int dd_lg4ff_init(struct hid_device *hdev)
 	entry->wdata.gain = 0xffff;
 	entry->spring_level = clamp(dd_lg4ff_spring_level, 0, 100);
 	entry->damper_level = clamp(dd_lg4ff_damper_level, 0, 100);
-	entry->friction_level = clamp(dd_lg4ff_friction_level, 0, 100);
 
 	spin_lock_init(&entry->timer_lock);
 	seqcount_init(&entry->wheel_pos_seq);

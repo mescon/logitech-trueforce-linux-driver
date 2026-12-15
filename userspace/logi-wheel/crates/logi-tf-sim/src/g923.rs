@@ -1405,7 +1405,7 @@ mod tests {
         std::fs::write(&cond, "-300\n").unwrap();
         let paths = G923Paths {
             hidraw: dir.join("hidraw"),
-            ffb_output: Some(ffb.clone()),
+            ffb_output: Some(ffb),
             ffb_condition_output: Some(cond),
             ffb_resync: None,
             kernel_carries_force: false,
