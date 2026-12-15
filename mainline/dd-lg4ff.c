@@ -836,11 +836,6 @@ static __always_inline int dd_lg4ff_timer(struct dd_lg4ff_device_entry *entry)
 			case FF_SPRING:
 				if (state->slot != 0) {
 					dd_lg4ff_calculate_spring(state, &parameters[state->slot]);
-					if (have_pos)
-						condition_sum += dd_lg4ff_condition_software(
-							FF_SPRING, &state->effect.u.condition[0],
-							wheel_pos_signed, wheel_vel,
-							spring_level, damper_level);
 				}
 				break;
 			case FF_DAMPER:
@@ -848,13 +843,14 @@ static __always_inline int dd_lg4ff_timer(struct dd_lg4ff_device_entry *entry)
 			case FF_INERTIA:
 				if (state->slot != 0) {
 					dd_lg4ff_calculate_resistance(state, &parameters[state->slot]);
-					if (have_pos)
-						condition_sum += dd_lg4ff_condition_software(
-							state->effect.type, &state->effect.u.condition[0],
-							wheel_pos_signed, wheel_vel,
-							spring_level, damper_level);
 				}
 		}
+
+		/* Only condition effects hold a slot. */
+		if (state->slot != 0 && have_pos)
+			condition_sum += dd_lg4ff_condition_software(
+				state->effect.type, &state->effect.u.condition[0],
+				wheel_pos_signed, wheel_vel, spring_level, damper_level);
 	}
 
 	spin_unlock_irqrestore(&entry->timer_lock, flags);

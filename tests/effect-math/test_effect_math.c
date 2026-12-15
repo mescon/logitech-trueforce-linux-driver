@@ -286,8 +286,10 @@ static void test_damper_opposes_motion(void)
 {
 	struct ff_condition_effect c;
 	memset(&c, 0, sizeof(c));
-	c.right_coeff = c.left_coeff = 0x4000;
-	c.right_saturation = c.left_saturation = 0xffff;
+	c.right_coeff = 0x4000;
+	c.left_coeff = 0x4000;
+	c.right_saturation = 0xffff;
+	c.left_saturation = 0xffff;
 	s32 right = dd_lg4ff_condition_software(FF_DAMPER, &c, 0, 10, 100, 100);
 	s32 left = dd_lg4ff_condition_software(FF_DAMPER, &c, 0, -10, 100, 100);
 	CHECK(right < 0, "turning right is resisted leftwards (got %d)", right);
@@ -300,8 +302,10 @@ static void test_friction_and_inertia_play_as_damper(void)
 {
 	struct ff_condition_effect c;
 	memset(&c, 0, sizeof(c));
-	c.right_coeff = c.left_coeff = 0x4000;
-	c.right_saturation = c.left_saturation = 0xffff;
+	c.right_coeff = 0x4000;
+	c.left_coeff = 0x4000;
+	c.right_saturation = 0xffff;
+	c.left_saturation = 0xffff;
 	s32 d = dd_lg4ff_condition_software(FF_DAMPER, &c, 0, 10, 100, 100);
 	CHECK(dd_lg4ff_condition_software(FF_FRICTION, &c, 0, 10, 100, 100) == d, "friction");
 	CHECK(dd_lg4ff_condition_software(FF_INERTIA, &c, 0, 10, 100, 100) == d, "inertia");
@@ -311,8 +315,10 @@ static void test_spring_and_levels(void)
 {
 	struct ff_condition_effect c;
 	memset(&c, 0, sizeof(c));
-	c.right_coeff = c.left_coeff = 0x4000;
-	c.right_saturation = c.left_saturation = 0xffff;
+	c.right_coeff = 0x4000;
+	c.left_coeff = 0x4000;
+	c.right_saturation = 0xffff;
+	c.left_saturation = 0xffff;
 	s32 full = dd_lg4ff_condition_software(FF_SPRING, &c, 0x2000, 0, 100, 100);
 	s32 part = dd_lg4ff_condition_software(FF_SPRING, &c, 0x2000, 0, 30, 100);
 	CHECK(full < 0, "spring pulls back from the right (got %d)", full);
