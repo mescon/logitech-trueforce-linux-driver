@@ -629,7 +629,10 @@ fn poll_standalone_adapter(ad_file: &mut std::fs::File, snapshot: &mut Snapshot)
 }
 
 fn update_base_sequential(snapshot: &mut Snapshot, code: u16, pressed: bool) -> bool {
-    if !snapshot.handbrake_connected {
+    // The wheel's paddle codes are also used by a base-attached RS shifter.
+    // A standalone USB accessory has its own button events; a G923 paddle
+    // must not animate that accessory's lever.
+    if !snapshot.base_handbrake_connected || snapshot.rs_mode != "shifter" {
         return false;
     }
     match code {
@@ -920,6 +923,27 @@ mod tests {
             WheelModel::G923, &mut s, &input_event(evtest::EV_KEY, 0x122, 1), &codes
         ));
         assert!(s.digital_handbrake);
+    }
+
+    #[test]
+    fn wheel_paddles_only_drive_a_base_attached_rs_shifter() {
+        let codes = evtest::button_codes_for_model(WheelModel::G923);
+        let mut s = Snapshot {
+            buttons: vec![false; codes.len()],
+            handbrake_connected: true,
+            rs_mode: "shifter".into(),
+            ..Default::default()
+        };
+        assert!(apply_event_for(
+            WheelModel::G923, &mut s, &input_event(evtest::EV_KEY, 0x124, 1), &codes
+        ));
+        assert!(!s.seq_shift_up);
+
+        s.base_handbrake_connected = true;
+        assert!(apply_event_for(
+            WheelModel::G923, &mut s, &input_event(evtest::EV_KEY, 0x124, 1), &codes
+        ));
+        assert!(s.seq_shift_up);
     }
 
     #[test]
