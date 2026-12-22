@@ -74,6 +74,10 @@ SUBSYSTEM=="leds", KERNEL=="*::RPM[1-5]", \
 
 SUBSYSTEM!="hidraw", GOTO="trueforce_end"
 
+# Standalone RS Shifter & Handbrake: only interface 1 carries the HID++
+# settings protocol. Give the active desktop user access to that node.
+ENV{ID_VENDOR_ID}=="046d", ENV{ID_MODEL_ID}=="c278", ENV{ID_USB_INTERFACE_NUM}=="01", TAG+="uaccess", MODE="0660"
+
 # One alternation instead of a GOTO per PID: adding a wheel is a
 # five-character diff that cannot forget the GOTO.
 ATTRS{idVendor}=="046d", ATTRS{idProduct}=="c262|c266|c267|c26d|c26e|c268|c272|c276", GOTO="trueforce_apply"

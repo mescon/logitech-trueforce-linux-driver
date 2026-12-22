@@ -5,6 +5,18 @@ changes to the sysfs surface, minor versions add supported wheels or
 new attributes, patch versions are bug fixes and documentation. Pre-1.0
 the contract is "it works on RS50 and G Pro as listed here".
 
+## Unreleased
+
+**The standalone USB RS Shifter & Handbrake now has mode, actuation and curve
+controls in Logi Wheel on a G923.** The Pedals page shows the physical
+mode, sequential shift sensitivity, digital handbrake actuation, and analog
+handbrake sensitivity.
+These use the shifter's own HID++ interface and disappear when it is
+unplugged. A narrow udev rule grants the active desktop user access to
+that interface. The standalone unit cannot report its current sensitivity
+slider value, so the displayed value assumes the factory default of 50 until
+changed in this session; setting 50 restores the built-in linear curve.
+
 ## 0.43.6 - 2026-12-08
 
 **The rev light settings are in both apps.** 0.43.5 added shift lights to

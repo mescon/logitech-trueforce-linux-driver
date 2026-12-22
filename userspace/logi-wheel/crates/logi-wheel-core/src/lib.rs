@@ -16,6 +16,7 @@ pub mod driver;
 pub mod evtest;
 pub mod fftest;
 pub mod hidpp;
+pub mod standalone_rs;
 pub mod lightsync;
 pub mod oled;
 pub mod setting;

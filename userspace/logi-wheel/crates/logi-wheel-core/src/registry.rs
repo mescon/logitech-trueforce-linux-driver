@@ -141,6 +141,11 @@ pub const REGISTRY: &[SettingSpec] = &[
 /// attrs (see `mainline/dd-lg4ff.c`'s sysfs doc comment). Those category
 /// pages simply render empty for this wheel.
 pub const CLASSIC_REGISTRY: &[SettingSpec] = &[
+    // Direct USB RS Shifter & Handbrake (046d:c278), via its own HID++ node.
+    SettingSpec { attr: "rs_accessory_mode", label: "RS Shifter mode", help: "The physical switch position on the standalone RS Shifter & Handbrake.", category: Pedals, kind: Kind::TextField { max_len: 24 }, access: ReadOnly, mode_req: Any },
+    SettingSpec { attr: "rs_shift_actuation", label: "RS shift sensitivity", help: "How far the sequential lever moves before a shift registers. Higher triggers closer to center (1-100%).", category: Pedals, kind: Kind::IntRange { min: 1, max: 100, step: 1, unit: "%" }, access: ReadWrite, mode_req: Any },
+    SettingSpec { attr: "rs_handbrake_actuation", label: "RS handbrake actuation", help: "How far the lever moves before the digital handbrake button registers. Higher triggers sooner (1-100%).", category: Pedals, kind: Kind::IntRange { min: 1, max: 100, step: 1, unit: "%" }, access: ReadWrite, mode_req: Any },
+    SettingSpec { attr: "rs_handbrake_sensitivity", label: "RS handbrake sensitivity", help: "Shapes the analog handbrake response. Below 50 is gentler at the start; above 50 responds sooner. 50 restores the built-in linear curve. The device cannot report its slider value, so the displayed value starts at an assumed 50 and tracks changes made in this session.", category: Pedals, kind: Kind::IntRange { min: 1, max: 100, step: 1, unit: "%" }, access: ReadWrite, mode_req: Any },
     // 40-900 degrees, ported from new-lg4ff's G923 row (dd-lg4ff.c: device
     // table, min/max 40/900); the store clamps rather than rejecting, but
     // this app validates up front like every other IntRange.
@@ -415,10 +420,11 @@ mod classic_registry_tests {
     }
 
     #[test]
-    fn classic_attrs_are_all_read_write_and_mode_agnostic() {
+    fn classic_wheel_attrs_are_read_write_and_mode_agnostic() {
         // The classic engine has no desktop/onboard split; every setting
         // must stay writable in any mode.
         for s in CLASSIC_REGISTRY {
+            if s.attr.starts_with("rs_") { continue; }
             assert_eq!(s.access, Access::ReadWrite, "{}", s.attr);
             assert!(matches!(s.mode_req, super::super::setting::ModeReq::Any), "{}", s.attr);
         }

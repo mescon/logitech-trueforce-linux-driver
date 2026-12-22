@@ -685,6 +685,15 @@ app also reads the physical three-position switch on its base and greys out
 whatever does not apply. Below, it is in analog-handbrake mode, so the
 handbrake curve is live while the two trigger points are not.
 
+With a G923 on PC, connect the RS Shifter & Handbrake directly by USB.
+The Pedals page then shows its physical mode, shift sensitivity, digital
+handbrake actuation and analog handbrake sensitivity. These controls use the shifter's own HID++
+interface; they need `udev/70-logitech-trueforce.rules` installed for
+user-session access. The standalone shifter does not report its sensitivity
+slider value: Logi Wheel initially displays the assumed factory default 50,
+then tracks values set in this session. Setting 50 restores the built-in
+linear curve.
+
 ![logi-wheel-gui RS Shifter and Handbrake settings](docs/images/logi-wheel-accessory.png)
 
 The **RS H-Shifter** works the same way. Plug it into an accessory port on

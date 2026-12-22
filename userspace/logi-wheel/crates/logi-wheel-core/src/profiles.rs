@@ -149,6 +149,8 @@ pub(crate) fn profile_path(dir: &Path, name: &str) -> Result<PathBuf, Error> {
 /// Whether `spec` belongs in a snapshot; see the module doc for the list.
 fn snapshotted(spec: &SettingSpec) -> bool {
     spec.access == Access::ReadWrite
+        // The standalone shifter is a separate physical device.
+        && !crate::standalone_rs::is_attr(spec.attr)
         && !matches!(spec.kind, Kind::SlotText { .. })
         && !matches!(spec.mode_req, ModeReq::OnboardOnly)
         && !matches!(spec.role(), Role::StoreSelector | Role::Transient)

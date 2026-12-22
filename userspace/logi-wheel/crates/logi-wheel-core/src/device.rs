@@ -3,6 +3,7 @@ use crate::error::{map_io_error, Error, Mode};
 use crate::kind::Kind;
 use crate::registry::{CLASSIC_REGISTRY, REGISTRY};
 use crate::setting::{Access, Category, ModeReq, SettingSpec};
+use crate::standalone_rs;
 use crate::sysfs::{RealSysfs, SysfsIo};
 use crate::value::Value;
 use std::path::{Path, PathBuf};
@@ -116,6 +117,9 @@ pub fn required_mode(attr: &str) -> Option<&'static str> {
         "wheel_shift_actuation" => Some("shifter"),
         "wheel_handbrake_actuation" => Some("digital-handbrake"),
         "wheel_handbrake_sensitivity" | "wheel_handbrake_curve" => Some("analog-handbrake"),
+        standalone_rs::SHIFT_ATTR => Some("shifter"),
+        standalone_rs::HANDBRAKE_ATTR => Some("digital-handbrake"),
+        standalone_rs::SENSITIVITY_ATTR => Some("analog-handbrake"),
         _ => None,
     }
 }
@@ -547,6 +551,10 @@ impl Device<RealSysfs> {
 }
 
 impl<S: SysfsIo> Device<S> {
+    fn standalone_rs_controls(&self, attr: &str) -> bool {
+        standalone_rs::is_attr(attr) && self.model == WheelModel::G923 && self.hid_id().is_some()
+    }
+
     pub fn with_io(io: S) -> Device<S> {
         Device { io, model: WheelModel::default(), hid_dir: None, sysfs_key: None, input_name: String::new() }
     }
@@ -646,6 +654,9 @@ impl<S: SysfsIo> Device<S> {
     }
 
     pub fn available(&self, attr: &str) -> bool {
+        if self.standalone_rs_controls(attr) {
+            return standalone_rs::find_node().is_some() && !self.wrong_accessory_mode(attr);
+        }
         if !self.io.exists(attr) {
             return false;
         }
@@ -755,6 +766,9 @@ impl<S: SysfsIo> Device<S> {
 
     pub fn read(&self, attr: &str) -> Result<Value, Error> {
         let spec = Self::spec(attr).ok_or(Error::Invalid)?;
+        if self.standalone_rs_controls(attr) {
+            return spec.kind.parse(&standalone_rs::read(attr)?);
+        }
         // Action attributes are write-only triggers; reading the sysfs file
         // returns EACCES. Report the trigger value instead of a permission error.
         if spec.access == Access::Action {
@@ -785,6 +799,12 @@ impl<S: SysfsIo> Device<S> {
     /// `exists` check plus, at most, one `read` - no extra round trip beyond
     /// what a plain `available`-then-`read` pair already costs.
     pub fn read_supported(&self, attr: &str) -> Result<Option<Value>, Error> {
+        if self.standalone_rs_controls(attr) {
+            if standalone_rs::find_node().is_none() || self.wrong_accessory_mode(attr) {
+                return Ok(None);
+            }
+            return self.read(attr).map(Some);
+        }
         if !self.io.exists(attr) {
             return Ok(None);
         }
@@ -811,6 +831,9 @@ impl<S: SysfsIo> Device<S> {
     /// it cannot be read (no accessory, a driver without the attribute, or
     /// the firmware reporting a value this build does not know).
     pub fn accessory_mode(&self) -> Option<String> {
+        if self.standalone_rs_controls(standalone_rs::MODE_ATTR) {
+            return standalone_rs::read(standalone_rs::MODE_ATTR).ok();
+        }
         if !self.io.exists("wheel_accessory_mode") {
             return None;
         }
@@ -889,6 +912,12 @@ impl<S: SysfsIo> Device<S> {
     fn write_checked(&self, spec: &SettingSpec, v: &Value) -> Result<(), Error> {
         let attr = spec.attr;
         spec.kind.validate(v)?;
+        if self.standalone_rs_controls(attr) {
+            if let Value::Int(pct) = v {
+                return standalone_rs::write(attr, *pct as u8);
+            }
+            return Err(Error::Invalid);
+        }
         // Mode gating: reject up front with a WrongMode the UI can act on.
         match spec.mode_req {
             ModeReq::DesktopOnly if self.current_mode()? != Mode::Desktop => {

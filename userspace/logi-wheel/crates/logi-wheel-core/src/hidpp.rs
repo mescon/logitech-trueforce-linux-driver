@@ -168,7 +168,7 @@ fn long_request(device_index: u8, feature_index: u8, function: u8, params: &[u8]
 /// params start at offset 4). `None` on any I/O failure, a timeout, or a
 /// reply that does not echo this request's device/feature/function (a
 /// stale or unrelated report caught on the wire).
-fn request<T: HidppIo>(
+pub(crate) fn request<T: HidppIo>(
     io: &mut T,
     device_index: u8,
     feature_index: u8,
@@ -179,7 +179,7 @@ fn request<T: HidppIo>(
     // payload is identical either way; only the frame differs.
     let long;
     let short;
-    let report: &[u8] = if io.long_requests_only() {
+    let report: &[u8] = if io.long_requests_only() || params.len() > 3 {
         long = long_request(device_index, feature_index, function, params);
         &long
     } else {
@@ -302,7 +302,7 @@ pub fn query_main_firmware<T: HidppIo>(io: &mut T) -> Option<String> {
 /// tacked onto the same report), but never declares BOTH report IDs, so
 /// the pair is what distinguishes the HID++ interface from every other one
 /// this wheel exposes.
-fn looks_like_hidpp(descriptor: &[u8]) -> bool {
+pub(crate) fn looks_like_hidpp(descriptor: &[u8]) -> bool {
     // Two layouts exist. The usual one declares short and long (0x10,
     // 0x11) on its own vendor interface. The G923 Xbox edition instead
     // carries HID++ on its Joystick interface with long and very-long
@@ -322,7 +322,7 @@ fn has_report_id(descriptor: &[u8], id: u8) -> bool {
 
 /// The `/dev/hidrawN` path for a HID device directory's `hidraw/hidrawN`
 /// child, or `None` if it has none (defensive; not seen in practice).
-fn hidraw_node(hid_dir: &Path) -> Option<PathBuf> {
+pub(crate) fn hidraw_node(hid_dir: &Path) -> Option<PathBuf> {
     let entry = std::fs::read_dir(hid_dir.join("hidraw")).ok()?.filter_map(|e| e.ok()).next()?;
     Some(Path::new("/dev").join(entry.file_name()))
 }
