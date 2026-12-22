@@ -16,6 +16,9 @@ unplugged. A narrow udev rule grants the active desktop user access to
 that interface. The standalone unit cannot report its current sensitivity
 slider value, so the displayed value assumes the factory default of 50 until
 changed in this session; setting 50 restores the built-in linear curve.
+The Info / Testing page now shows the RS mode and an animated lever with
+live shift direction or handbrake travel. Save To Device and persistence
+after reconnecting the accessory remain unverified.
 
 ## 0.43.6 - 2026-12-08
 

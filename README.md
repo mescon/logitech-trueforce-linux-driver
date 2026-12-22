@@ -692,7 +692,10 @@ interface; they need `udev/70-logitech-trueforce.rules` installed for
 user-session access. The standalone shifter does not report its sensitivity
 slider value: Logi Wheel initially displays the assumed factory default 50,
 then tracks values set in this session. Setting 50 restores the built-in
-linear curve.
+linear curve. The Info / Testing page shows the accessory's physical mode
+and an animated lever for live shift or handbrake input. Move the lever to
+the appropriate mount hole before testing. Save To Device is not yet
+supported, and persistence after unplugging has not been verified.
 
 ![logi-wheel-gui RS Shifter and Handbrake settings](docs/images/logi-wheel-accessory.png)
 
