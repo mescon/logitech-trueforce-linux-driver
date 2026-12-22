@@ -39,9 +39,13 @@ pub struct Snapshot {
     pub adapter_gear: i32,
     pub shifter_connected: bool,
     pub shifter_mode: String,
+    /// Physical mode of the RS Shifter & Handbrake, independent of its connection path.
+    pub rs_mode: String,
     pub seq_shift_up: bool,
     pub seq_shift_down: bool,
+    pub digital_handbrake: bool,
     pub handbrake_connected: bool,
+    pub base_handbrake_connected: bool,
     pub adapter_connected: bool,
     pub base_adapter_connected: bool,
 }
@@ -113,13 +117,63 @@ fn probe_base_accessories(sysfs_dir: Option<&Path>) -> (bool, bool, bool) {
     (base_hb, base_hs, base_ad)
 }
 
-fn read_nonblocking(file: &mut std::fs::File, buf: &mut [u8]) -> Result<usize, ()> {
+fn read_rs_mode(standalone: bool, base: bool, sysfs_dir: Option<&Path>) -> Option<String> {
+    if standalone {
+        return logi_wheel_core::standalone_rs::read(
+            logi_wheel_core::standalone_rs::MODE_ATTR,
+        )
+        .ok();
+    }
+    if base {
+        return sysfs_dir
+            .and_then(|dir| std::fs::read_to_string(dir.join("wheel_accessory_mode")).ok())
+            .map(|mode| mode.trim().to_string());
+    }
+    Some(String::new())
+}
+
+/// Sample current evdev state as well as transitions. A test page opened
+/// while the handbrake is already pulled would otherwise show it at rest
+/// until the next movement.
+fn current_handbrake_input(file: &std::fs::File) -> Option<(i32, bool, bool, bool)> {
+    let mut axis = [0i32; 6]; // struct input_absinfo
+    let axis_req = (2u64 << 30) | (std::mem::size_of_val(&axis) as u64) << 16
+        | (u64::from(b'E') << 8) | u64::from(0x40 + evtest::ABS_Z);
+    // SAFETY: axis points to a writable input_absinfo-sized buffer and the fd
+    // stays open for the ioctl. Linux writes the current ABS_Z state into it.
+    if unsafe { libc::ioctl(file.as_raw_fd(), axis_req as libc::c_ulong, axis.as_mut_ptr()) } < 0 {
+        return None;
+    }
+
+    let mut keys = [0u8; 40]; // includes BTN_TRIGGER through BTN_THUMB2
+    let key_req = (2u64 << 30) | (keys.len() as u64) << 16 | (u64::from(b'E') << 8) | 0x18;
+    // SAFETY: keys is writable for its declared size and file remains open.
+    if unsafe { libc::ioctl(file.as_raw_fd(), key_req as libc::c_ulong, keys.as_mut_ptr()) } < 0 {
+        return None;
+    }
+    let pressed = |code: usize| keys[code / 8] & (1 << (code % 8)) != 0;
+    Some((axis[0].clamp(0, 1023), pressed(0x120), pressed(0x121), pressed(0x122)))
+}
+
+fn read_nonblocking(file: &mut impl Read, buf: &mut [u8]) -> Result<usize, ()> {
     match file.read(buf) {
         Ok(0) => Err(()),
         Ok(n) => Ok(n),
         Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => Ok(0),
         Err(e) if e.kind() == std::io::ErrorKind::Interrupted => Ok(0),
         Err(_) => Err(()),
+    }
+}
+
+fn scale_rs_handbrake(value: i32) -> i32 {
+    // The 10-bit sensor can rest a few counts above zero (the evdev node
+    // advertises fuzz=3). Keep the model and bar at rest for that noise.
+    if value <= 3 {
+        0
+    } else if value >= 1020 {
+        65535
+    } else {
+        value * 65535 / 1023
     }
 }
 
@@ -180,6 +234,10 @@ fn refresh_accessories(
     let ad_usb = adapter.is_some();
 
     let new_handbrake = hb_usb || base_hb;
+    let new_rs_mode = read_rs_mode(hb_usb, base_hb, sysfs_dir)
+        .unwrap_or_else(|| snapshot.rs_mode.clone());
+    let current_input = handbrake.as_ref().and_then(current_handbrake_input);
+    let current_axis = current_input.map(|(value, _, _, _)| scale_rs_handbrake(value));
     let new_base_adapter = base_ad && !base_hs;
     let new_shifter = s_usb || base_hs || (snapshot.shifter_connected && !snapshot.base_adapter_connected);
     let new_adapter = ad_usb || new_base_adapter || (snapshot.adapter_connected && snapshot.base_adapter_connected);
@@ -199,11 +257,29 @@ fn refresh_accessories(
     };
 
     let changed = snapshot.handbrake_connected != new_handbrake
+        || snapshot.base_handbrake_connected != base_hb
+        || snapshot.rs_mode != new_rs_mode
+        || current_axis.is_some_and(|value| snapshot.axes[3] != value)
+        || current_input.is_some_and(|(_, up, down, digital)| {
+            snapshot.seq_shift_up != up
+                || snapshot.seq_shift_down != down
+                || snapshot.digital_handbrake != digital
+        })
         || snapshot.shifter_connected != new_shifter
         || snapshot.adapter_connected != new_adapter
         || snapshot.base_adapter_connected != new_base_adapter
         || snapshot.shifter_mode != new_mode;
     snapshot.handbrake_connected = new_handbrake;
+    snapshot.base_handbrake_connected = base_hb;
+    snapshot.rs_mode = new_rs_mode;
+    if let Some((_, up, down, digital)) = current_input {
+        snapshot.seq_shift_up = up;
+        snapshot.seq_shift_down = down;
+        snapshot.digital_handbrake = digital;
+    }
+    if let Some(value) = current_axis {
+        snapshot.axes[3] = value;
+    }
     snapshot.shifter_connected = new_shifter;
     snapshot.adapter_connected = new_adapter;
     snapshot.base_adapter_connected = new_base_adapter;
@@ -211,6 +287,8 @@ fn refresh_accessories(
     if !new_handbrake {
         snapshot.seq_shift_up = false;
         snapshot.seq_shift_down = false;
+        snapshot.digital_handbrake = false;
+        snapshot.axes[3] = 0;
     }
     if !new_shifter {
         snapshot.gear = 0;
@@ -281,6 +359,7 @@ fn initial_snapshot(
         shifter_connected,
         shifter_mode,
         handbrake_connected,
+        base_handbrake_connected: base_handbrake,
         adapter_connected,
         base_adapter_connected,
         ..Snapshot::default()
@@ -332,7 +411,7 @@ impl Reader {
             let mut buf = [0u8; EVENT_SIZE * 64];
             let mut dirty = true; // push the initial all-idle state once
             let mut last_push = Instant::now() - PUSH_INTERVAL;
-            let mut last_hotplug = Instant::now();
+            let mut last_hotplug = Instant::now() - HOTPLUG_INTERVAL;
             loop {
                 if thread_stop.load(Ordering::Relaxed) {
                     return;
@@ -436,7 +515,7 @@ fn poll_standalone_shifter(s_file: &mut std::fs::File, snapshot: &mut Snapshot) 
 
 /// Poll standalone RS Handbrake / Sequential Shifter events.
 fn poll_standalone_handbrake(
-    hb_file: &mut std::fs::File,
+    hb_file: &mut impl Read,
     snapshot: &mut Snapshot,
     right_paddle_idx: Option<usize>,
     left_paddle_idx: Option<usize>,
@@ -458,7 +537,7 @@ fn poll_standalone_handbrake(
         match event {
             TestEvent::Axis { code: evtest::ABS_Z, value } => {
                 // Scale 10-bit analog handbrake (0..1023) to wheel pedal scale (0..65535)
-                snapshot.axes[3] = ((value as i64 * 65535) / 1023) as i32;
+                snapshot.axes[3] = scale_rs_handbrake(value);
                 changed = true;
             }
             TestEvent::Button { code: 0x120, pressed } => { // BTN_TRIGGER / 288 (Shift Up)
@@ -477,6 +556,10 @@ fn poll_standalone_handbrake(
                         snapshot.buttons[idx] = pressed;
                     }
                 }
+                changed = true;
+            }
+            TestEvent::Button { code: 0x122, pressed } => { // BTN_THUMB2 / digital handbrake
+                snapshot.digital_handbrake = pressed;
                 changed = true;
             }
             _ => {}
@@ -579,6 +662,13 @@ fn apply_event(
         }
         Some(TestEvent::Button { code, pressed }) => {
             let mut changed = false;
+            if code == 0x122
+                && snapshot.base_handbrake_connected
+                && snapshot.rs_mode == "digital-handbrake"
+            {
+                snapshot.digital_handbrake = pressed;
+                changed = true;
+            }
             if let Some(i) = codes.iter().position(|c| *c == code) {
                 snapshot.buttons[i] = pressed;
                 changed = true;
@@ -792,6 +882,53 @@ pub fn run_test_sequence(
 mod tests {
     use super::*;
     use logi_wheel_core::device::WheelModel;
+
+    fn input_event(type_: u16, code: u16, value: i32) -> [u8; EVENT_SIZE] {
+        let mut b = [0u8; EVENT_SIZE];
+        b[16..18].copy_from_slice(&type_.to_le_bytes());
+        b[18..20].copy_from_slice(&code.to_le_bytes());
+        b[20..24].copy_from_slice(&value.to_le_bytes());
+        b
+    }
+
+    #[test]
+    fn standalone_digital_handbrake_press_and_release_reach_the_test_snapshot() {
+        let mut s = Snapshot::default();
+        let mut press = std::io::Cursor::new(input_event(evtest::EV_KEY, 0x122, 1));
+        assert_eq!(poll_standalone_handbrake(&mut press, &mut s, None, None), Ok(true));
+        assert!(s.digital_handbrake);
+        let mut release = std::io::Cursor::new(input_event(evtest::EV_KEY, 0x122, 0));
+        assert_eq!(poll_standalone_handbrake(&mut release, &mut s, None, None), Ok(true));
+        assert!(!s.digital_handbrake);
+    }
+
+    #[test]
+    fn direct_usb_handbrake_does_not_turn_the_g923_b_button_into_a_handbrake() {
+        let codes = evtest::button_codes_for_model(WheelModel::G923);
+        let mut s = Snapshot {
+            buttons: vec![false; codes.len()],
+            handbrake_connected: true,
+            rs_mode: "digital-handbrake".into(),
+            ..Default::default()
+        };
+        assert!(apply_event_for(
+            WheelModel::G923, &mut s, &input_event(evtest::EV_KEY, 0x122, 1), &codes
+        ));
+        assert!(!s.digital_handbrake);
+        s.base_handbrake_connected = true;
+        assert!(apply_event_for(
+            WheelModel::G923, &mut s, &input_event(evtest::EV_KEY, 0x122, 1), &codes
+        ));
+        assert!(s.digital_handbrake);
+    }
+
+    #[test]
+    fn rs_analog_rest_noise_does_not_move_the_model() {
+        assert_eq!(scale_rs_handbrake(1), 0);
+        assert_eq!(scale_rs_handbrake(3), 0);
+        assert!(scale_rs_handbrake(512) > 30000);
+        assert_eq!(scale_rs_handbrake(1023), 65535);
+    }
 
     /// Helper for tests against a specific wheel model layout.
     fn apply_event_for(

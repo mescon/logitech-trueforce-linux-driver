@@ -933,6 +933,9 @@ fn apply_test_snapshot(app: &App, snap: &testio::Snapshot, model: WheelModel, wh
     app.set_test_shifter_mode(snap.shifter_mode.as_str().into());
     app.set_test_seq_shift_up(snap.seq_shift_up);
     app.set_test_seq_shift_down(snap.seq_shift_down);
+    app.set_test_rs_mode(snap.rs_mode.as_str().into());
+    app.set_test_digital_handbrake(snap.digital_handbrake);
+    app.set_test_handbrake_value(snap.axes[3]);
     app.set_test_handbrake_connected(snap.handbrake_connected);
     app.set_test_adapter_connected(snap.adapter_connected);
 }

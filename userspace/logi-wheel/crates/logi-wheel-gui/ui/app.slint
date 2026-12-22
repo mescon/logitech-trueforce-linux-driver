@@ -248,6 +248,9 @@ export component App inherits Window {
     in property <string> test-shifter-mode: "";
     in property <bool> test-seq-shift-up: false;
     in property <bool> test-seq-shift-down: false;
+    in property <string> test-rs-mode: "";
+    in property <bool> test-digital-handbrake: false;
+    in property <int> test-handbrake-value: 0;
     in property <bool> test-handbrake-connected: false;
     in property <bool> test-adapter-connected: false;
     in property <bool> test-sim-running: false;
@@ -821,6 +824,9 @@ export component App inherits Window {
                     shifter-mode: root.test-shifter-mode;
                     seq-shift-up: root.test-seq-shift-up;
                     seq-shift-down: root.test-seq-shift-down;
+                    rs-mode: root.test-rs-mode;
+                    digital-handbrake: root.test-digital-handbrake;
+                    handbrake-value: root.test-handbrake-value;
                     handbrake-connected: root.test-handbrake-connected;
                     adapter-connected: root.test-adapter-connected;
                     sim-running: root.test-sim-running;

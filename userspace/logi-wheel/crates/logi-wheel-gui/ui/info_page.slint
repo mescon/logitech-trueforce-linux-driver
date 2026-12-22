@@ -94,6 +94,54 @@ component GateBadge inherits Rectangle {
     }
 }
 
+// The RS accessory is drawn in two transparent layers so only the lever
+// rotates. Both SVGs use the same 260 x 340 viewBox; the lever pivots at its
+// socket in the base. The switch thumb follows the physical mode reading.
+component RsAccessoryModel inherits Rectangle {
+    in property <string> mode: "";
+    in property <bool> shift-up: false;
+    in property <bool> shift-down: false;
+    in property <bool> digital-handbrake: false;
+    in property <int> handbrake-value: 0;
+    property <angle> lever-angle: root.mode == "analog-handbrake"
+        ? min(max(root.handbrake-value, 0), 65535) * 22deg / 65535
+        : root.mode == "digital-handbrake" && root.digital-handbrake ? 18deg
+        : root.mode == "shifter" && root.shift-up ? 14deg
+        : root.mode == "shifter" && root.shift-down ? -14deg
+        : 0deg;
+
+    width: 260px;
+    height: 340px;
+    background: transparent;
+
+    Image {
+        width: 100%;
+        height: 100%;
+        source: @image-url("assets/rs-shifter-base.svg");
+        image-fit: contain;
+    }
+    Image {
+        width: 100%;
+        height: 100%;
+        source: @image-url("assets/rs-shifter-lever.svg");
+        image-fit: contain;
+        transform-origin: { x: 130px, y: 224px };
+        transform-rotation: root.lever-angle;
+        animate transform-rotation { duration: 100ms; easing: ease-in-out; }
+    }
+    Rectangle {
+        x: root.mode == "shifter" ? 97px
+            : root.mode == "analog-handbrake" ? 141px : 119px;
+        y: 289px;
+        width: 22px;
+        height: 12px;
+        border-radius: 6px;
+        background: Theme.accent;
+        opacity: root.mode == "" ? 0.4 : 1;
+        animate x { duration: 140ms; }
+    }
+}
+
 // The Info page: device identity (serial, firmware) on top, then the live
 // input monitor (the wheel image turning with the live steering angle,
 // per-button callout highlights, the full button list beside the image,
@@ -156,6 +204,15 @@ export component InfoPage inherits Rectangle {
     in property <string> shifter-mode: "";
     in property <bool> seq-shift-up: false;
     in property <bool> seq-shift-down: false;
+    in property <string> rs-mode: "";
+    in property <bool> digital-handbrake: false;
+    in property <int> handbrake-value: 0;
+    property <int> handbrake-percent: round(min(max(root.handbrake-value, 0), 65535) * 100 / 65535);
+    property <bool> rs-active: root.rs-mode == "shifter"
+        ? root.seq-shift-up || root.seq-shift-down
+        : root.rs-mode == "digital-handbrake" ? root.digital-handbrake
+        : root.rs-mode == "analog-handbrake" ? root.handbrake-percent > 0
+        : false;
     in property <bool> handbrake-connected: false;
     in property <bool> adapter-connected: false;
     // The layout image's callout boxes, tinted while pressed; see
@@ -801,6 +858,67 @@ export component InfoPage inherits Rectangle {
                             }
                         }
 
+                        if root.handbrake-connected : HorizontalLayout {
+                            alignment: start;
+                            padding-left: 64px;
+                            spacing: 24px;
+
+                            RsAccessoryModel {
+                                mode: root.rs-mode;
+                                shift-up: root.seq-shift-up;
+                                shift-down: root.seq-shift-down;
+                                digital-handbrake: root.digital-handbrake;
+                                handbrake-value: root.handbrake-value;
+                            }
+
+                            VerticalLayout {
+                                width: 240px;
+                                spacing: 12px;
+                                alignment: center;
+
+                                Text {
+                                    text: root.rs-mode == "shifter" ? "Sequential shifter"
+                                        : root.rs-mode == "digital-handbrake" ? "Digital handbrake"
+                                        : root.rs-mode == "analog-handbrake" ? "Analog handbrake"
+                                        : "Detecting accessory mode...";
+                                    font-size: 14px;
+                                    font-weight: 700;
+                                    color: Theme.text-color;
+                                }
+                                Rectangle {
+                                    width: 240px;
+                                    height: 40px;
+                                    border-radius: 6px;
+                                    border-width: 1px;
+                                    border-color: root.rs-active ? Theme.accent : Theme.panel-border;
+                                    background: Theme.control-background;
+                                    Text {
+                                        text: root.rs-mode == "shifter"
+                                            ? (root.seq-shift-up ? "▲  Shift up" : root.seq-shift-down ? "▼  Shift down" : "Centered")
+                                            : root.rs-mode == "digital-handbrake"
+                                                ? (root.digital-handbrake ? "Engaged" : "Released")
+                                            : root.rs-mode == "analog-handbrake"
+                                                ? ("Lever: " + root.handbrake-percent + "%")
+                                            : "Waiting for input";
+                                        font-size: 13px;
+                                        font-weight: 700;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                        color: Theme.text-color;
+                                    }
+                                }
+                                if root.rs-mode == "analog-handbrake" : AxisBar {
+                                    width: 240px;
+                                    value: root.handbrake-value;
+                                }
+                                Text {
+                                    text: "Move the lever to test its live input.";
+                                    font-size: 11px;
+                                    color: Theme.muted-text-color;
+                                }
+                            }
+                        }
+
                         // Interactive H-gate patterns (RS 7+R and/or Racing Adapter 6+R):
                         if root.shifter-connected || root.adapter-connected || !root.handbrake-connected : HorizontalLayout {
                             alignment: center;
@@ -1030,59 +1148,6 @@ export component InfoPage inherits Rectangle {
                             }
                         }
 
-                        // RS Sequential Shifter status:
-                        if root.handbrake-connected : HorizontalLayout {
-                            alignment: center;
-                            spacing: 12px;
-                            Rectangle {
-                                width: 140px;
-                                height: 32px;
-                                border-radius: 6px;
-                                background: root.seq-shift-up 
-                                    ? Palette.accent-background 
-                                    : Palette.alternate-background;
-                                border-width: 1px;
-                                border-color: root.seq-shift-up 
-                                    ? Palette.accent-background 
-                                    : Theme.panel-border;
-                                animate background { duration: 80ms; }
-
-                                Text {
-                                    text: "▲  Shift Up";
-                                    font-size: 12px;
-                                    font-weight: 700;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                    color: root.seq-shift-up 
-                                        ? Palette.accent-foreground 
-                                        : Theme.text-color;
-                                }
-                            }
-                            Rectangle {
-                                width: 140px;
-                                height: 32px;
-                                border-radius: 6px;
-                                background: root.seq-shift-down 
-                                    ? Palette.accent-background 
-                                    : Palette.alternate-background;
-                                border-width: 1px;
-                                border-color: root.seq-shift-down 
-                                    ? Palette.accent-background 
-                                    : Theme.panel-border;
-                                animate background { duration: 80ms; }
-
-                                Text {
-                                    text: "▼  Shift Down";
-                                    font-size: 12px;
-                                    font-weight: 700;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                    color: root.seq-shift-down 
-                                        ? Palette.accent-foreground 
-                                        : Theme.text-color;
-                                }
-                            }
-                        }
                     }
                 }
 
