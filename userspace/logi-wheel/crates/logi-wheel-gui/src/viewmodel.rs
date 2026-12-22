@@ -111,39 +111,47 @@ impl<S: SysfsIo> ViewModel<S> {
             .settings()
             .iter()
             .filter(|spec| spec.category == cat)
-            .map(|spec| {
-                // `read_supported` collapses both "file missing" and "file
-                // present but the wheel/firmware says EOPNOTSUPP" (e.g. an
-                // RS50's pedal-curve/sensitivity attrs, which exist as
-                // files but have no feature behind them on that MCU) to
-                // `Ok(None)`, so both present the same way here: an
-                // unavailable, greyed-out row rather than one that looks
-                // live at a fake 0. Any other read error (permissions, a
-                // transient I/O failure) is not "unsupported" and must not
-                // be presented that way, so it keeps today's behavior: the
-                // row stays available with no value.
-                let (available, value) = match self.device.read_supported(spec.attr) {
-                    Ok(Some(v)) => (true, Some(v)),
-                    Ok(None) => (false, None),
-                    Err(_) => (true, None),
-                };
-                let mode_ok = match spec.mode_req {
-                    ModeReq::Any => true,
-                    ModeReq::DesktopOnly => mode == Some(Mode::Desktop),
-                    ModeReq::OnboardOnly => mode == Some(Mode::Onboard),
-                };
-                Row {
-                    attr: spec.attr,
-                    label: spec.label,
-                    help: spec.help,
-                    kind: &spec.kind,
-                    value,
-                    available,
-                    mode_ok,
-                    mode_req: spec.mode_req,
-                }
-            })
+            .map(|spec| self.row_from_spec(spec, mode))
             .collect()
+    }
+
+    /// Read one edited row without querying every other setting on the page.
+    pub fn row_for(&self, cat: Category, attr: &str) -> Option<Row> {
+        let spec = self.device.settings().iter().find(|spec| spec.category == cat && spec.attr == attr)?;
+        Some(self.row_from_spec(spec, self.device.current_mode().ok()))
+    }
+
+    fn row_from_spec(&self, spec: &'static logi_wheel_core::SettingSpec, mode: Option<Mode>) -> Row {
+        // `read_supported` collapses both "file missing" and "file
+        // present but the wheel/firmware says EOPNOTSUPP" (e.g. an
+        // RS50's pedal-curve/sensitivity attrs, which exist as
+        // files but have no feature behind them on that MCU) to
+        // `Ok(None)`, so both present the same way here: an
+        // unavailable, greyed-out row rather than one that looks
+        // live at a fake 0. Any other read error (permissions, a
+        // transient I/O failure) is not "unsupported" and must not
+        // be presented that way, so it keeps today's behavior: the
+        // row stays available with no value.
+        let (available, value) = match self.device.read_supported(spec.attr) {
+            Ok(Some(v)) => (true, Some(v)),
+            Ok(None) => (false, None),
+            Err(_) => (true, None),
+        };
+        let mode_ok = match spec.mode_req {
+            ModeReq::Any => true,
+            ModeReq::DesktopOnly => mode == Some(Mode::Desktop),
+            ModeReq::OnboardOnly => mode == Some(Mode::Onboard),
+        };
+        Row {
+            attr: spec.attr,
+            label: spec.label,
+            help: spec.help,
+            kind: &spec.kind,
+            value,
+            available,
+            mode_ok,
+            mode_req: spec.mode_req,
+        }
     }
 
     /// Convert `input` to a `Value` per `attr`'s `Kind` and write it through

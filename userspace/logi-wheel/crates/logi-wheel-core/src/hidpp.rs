@@ -19,9 +19,9 @@
 //! than assumed to sit at a fixed index.
 
 use std::io::{self, Read, Write};
+use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How long a single HID++ request waits for its reply before giving up.
 /// The wheel answers in well under this on a live bus; a node that never
@@ -112,24 +112,36 @@ impl HidppIo for RealHidppIo {
         self.file.write_all(report)
     }
 
-    /// hidraw's `read` blocks indefinitely with no portable timeout short
-    /// of an ioctl/poll this crate deliberately avoids depending on
-    /// (`logi-wheel-core` has no dependencies at all today); run it on a
-    /// scratch thread instead and bound how long the caller waits on ITS
-    /// result. A reply that never arrives leaks one thread parked on a
-    /// read that will return whenever the node next produces a report (or
-    /// never, if it is gone) - acceptable for a query made once per
-    /// Info-page load/refresh, never per frame.
+    /// Poll the hidraw fd before reading. A timed-out scratch read on a
+    /// cloned fd can consume the next request's reply later, which made
+    /// subsequent RS Shifter requests fail in a cascade.
     fn read_report(&mut self, timeout: Duration) -> io::Result<Vec<u8>> {
-        let mut file = self.file.try_clone()?;
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            let mut buf = [0u8; 64];
-            let result = file.read(&mut buf).map(|n| buf[..n].to_vec());
-            let _ = tx.send(result);
-        });
-        rx.recv_timeout(timeout)
-            .unwrap_or_else(|_| Err(io::Error::new(io::ErrorKind::TimedOut, "HID++ report timed out")))
+        let deadline = Instant::now() + timeout;
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            let mut fd = libc::pollfd {
+                fd: self.file.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            // SAFETY: `fd` points to one valid pollfd and the file remains
+            // open for this entire call.
+            let ready = unsafe { libc::poll(&mut fd, 1, remaining.as_millis().min(i32::MAX as u128) as i32) };
+            if ready > 0 {
+                if fd.revents & libc::POLLIN != 0 {
+                    let mut buf = [0u8; 64];
+                    return self.file.read(&mut buf).map(|n| buf[..n].to_vec());
+                }
+                return Err(io::Error::new(io::ErrorKind::BrokenPipe, "HID++ device disconnected"));
+            }
+            if ready == 0 || Instant::now() >= deadline {
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "HID++ report timed out"));
+            }
+            let err = io::Error::last_os_error();
+            if err.kind() != io::ErrorKind::Interrupted {
+                return Err(err);
+            }
+        }
     }
 }
 

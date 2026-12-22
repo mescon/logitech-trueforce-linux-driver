@@ -718,15 +718,13 @@ fn handle<S: SysfsIo>(vm: &ViewModel<S>, req: Request, on_response: &dyn Fn(Resp
             // stale slot there would file the name under the wrong entry
             // (the poisoned-cache bug). Both rows coming from one
             // `rows_for` pass makes the pairing exact by construction.
-            let mut slot_row = None;
-            let mut edited_row = None;
-            for row in vm.rows_for(category) {
-                if attr == "wheel_led_slot_name" && row.attr == "wheel_led_slot" {
-                    slot_row = Some(row);
-                } else if row.attr == attr {
-                    edited_row = Some(row);
-                }
-            }
+            let (slot_row, edited_row) = if attr == "wheel_led_slot_name" {
+                let mut rows = vm.rows_for(category);
+                let slot_row = rows.iter().position(|row| row.attr == "wheel_led_slot").map(|i| rows.remove(i));
+                (slot_row, rows.into_iter().find(|row| row.attr == attr))
+            } else {
+                (None, vm.row_for(category, &attr))
+            };
             if let Some(row) = slot_row {
                 on_response(Response::RowUpdated { category, row, error: None });
             }

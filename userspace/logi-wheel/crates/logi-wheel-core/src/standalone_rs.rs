@@ -66,7 +66,15 @@ fn req<T: HidppIo>(
     function: u8,
     params: &[u8],
 ) -> Result<Vec<u8>, Error> {
-    let index = hidpp::resolve_feature_index(io, feature).ok_or(Error::Unsupported)?;
+    let feature_bytes = feature.to_be_bytes();
+    let root = hidpp::request(io, 0xff, 0, 0, &feature_bytes).ok_or_else(|| {
+        Error::Io(format!("RS Shifter HID++ root request failed (feature {feature:04x})"))
+    })?;
+    let index = match root.first().copied() {
+        Some(0) => return Err(Error::Unsupported),
+        Some(index) => index,
+        None => return Err(Error::Parse("short HID++ root reply".into())),
+    };
     hidpp::request(io, 0xff, index, function, params).ok_or_else(|| {
         Error::Io(format!(
             "RS Shifter HID++ request failed (feature {feature:04x}, function {function:02x})"
@@ -214,6 +222,7 @@ pub fn write(attr: &str, pct: u8) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     use std::collections::VecDeque;
     use std::io;
     use std::time::Duration;
@@ -256,6 +265,14 @@ mod tests {
         assert_eq!(read_with(&mut io, SHIFT_ATTR).unwrap(), "50");
         assert_eq!(io.writes[0], vec![0x10, 0xff, 0, 0x0a, 0x1b, 0x30, 0]);
         assert_eq!(io.writes[2], vec![0x10, 0xff, 0, 0x0a, 0x80, 0xb1, 0]);
+    }
+
+    #[test]
+    fn root_timeout_is_a_communication_error_not_unsupported() {
+        let mut io = Mock::default();
+        assert!(matches!(read_with(&mut io, MODE_ATTR), Err(Error::Io(_))));
+        io.replies.push_back(response(0, 0, &[0]));
+        assert!(matches!(read_with(&mut io, MODE_ATTR), Err(Error::Unsupported)));
     }
 
     #[test]
