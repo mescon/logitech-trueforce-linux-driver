@@ -885,6 +885,29 @@ export component InfoPage inherits Rectangle {
                                     font-weight: 700;
                                     color: Theme.text-color;
                                 }
+                                if root.rs-mode == "shifter" || root.rs-mode == "digital-handbrake" || root.rs-mode == "analog-handbrake" : Rectangle {
+                                    width: 240px;
+                                    height: 64px;
+                                    border-radius: 6px;
+                                    border-width: 1px;
+                                    border-color: Theme.accent;
+                                    background: Theme.control-background;
+
+                                    Text {
+                                        x: 10px;
+                                        y: 8px;
+                                        width: parent.width - 20px;
+                                        height: parent.height - 16px;
+                                        text: root.rs-mode == "shifter"
+                                            ? "Before testing: move the lever to the shifter mount hole."
+                                            : "Before testing: move the lever to the handbrake mount hole.";
+                                        font-size: 12px;
+                                        font-weight: 600;
+                                        color: Theme.text-color;
+                                        wrap: word-wrap;
+                                        vertical-alignment: center;
+                                    }
+                                }
                                 Rectangle {
                                     width: 240px;
                                     height: 40px;
