@@ -1004,10 +1004,15 @@ enumerates each catalog on every init:
     bit 0 (`saveToNVMSupported`) is set. Analysis of the installed G HUB
     agent's `Feature80B1BandedAxis::saveToNVS` and `reloadFromNVS` methods
     identifies function indices 10 and 11 respectively, each with a one-byte
-    group argument. The standalone app uses fn10 for group 0 (sequential
-    shift) and group 1 (digital handbrake) only after checking that capability.
-    A live save of group 0 at 31% and group 1 at 61% received acknowledgements
-    and both values read back unchanged after unplug/replug. A 75% custom
+    group argument. A live save of group 0 at 31% and group 1 at 61%
+    received acknowledgements and both values read back unchanged after
+    unplug/replug. After a later full reboot, this unit stopped emitting
+    sequential and digital button events; a Windows G HUB session restored
+    them. A live, unsaved change to digital actuation from 50% to 69% still
+    produced button events after G HUB initialized it. The cause of the
+    post-reboot failure is unconfirmed, so the standalone app currently hides
+    and rejects its persistent save action pending cold-boot validation.
+    A 75% custom
     `0x80A4` curve had 64 loaded points before disconnect and zero afterward:
     the analog curve is not stored by this Save To Device command.
 

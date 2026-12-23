@@ -280,10 +280,11 @@ pub fn save_supported() -> Result<bool, Error> {
 }
 
 pub fn save_actuation() -> Result<(), Error> {
-    let _guard = DEVICE_IO_LOCK.lock().map_err(|e| Error::Io(e.to_string()))?;
-    let node = find_node().ok_or(Error::Unsupported)?;
-    let mut io = RealHidppIo::open(&node).map_err(|e| Error::Io(e.to_string()))?;
-    save_actuation_with(&mut io)
+    // A saved actuation pair survived USB reconnect, but after a full reboot
+    // this unit stopped emitting every sequential/digital button event. G HUB
+    // restored input on the next Windows boot. Keep the protocol helper for
+    // investigation, but do not expose an unverified persistent write.
+    Err(Error::Unsupported)
 }
 
 #[cfg(test)]
