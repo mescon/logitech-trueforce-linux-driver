@@ -3139,7 +3139,7 @@ impl<S: SysfsIo> App<S> {
             // Without a wheel, r queues a re-discovery instead of a
             // (pointless) reload; the main loop runs it.
             Char('r') => {
-                if self.no_wheel {
+                if self.no_wheel && self.category() != Category::Accessory {
                     self.retry_requested = true;
                     self.status = "retrying wheel discovery...".to_string();
                 } else {
