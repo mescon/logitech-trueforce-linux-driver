@@ -127,6 +127,17 @@ pub const REGISTRY: &[SettingSpec] = &[
     SettingSpec { attr: "wheel_firmware", label: "Firmware", help: "The firmware versions running on the wheel base and motor, useful when checking for updates. Read-only.", category: Info, kind: Kind::TextField { max_len: 128 }, access: ReadOnly, mode_req: Any },
 ];
 
+/// Settings on the RS Shifter & Handbrake connected directly by USB. These
+/// are independent of whichever wheel is selected in either frontend.
+pub const ACCESSORY_REGISTRY: &[SettingSpec] = &[
+    // Direct USB RS Shifter & Handbrake (046d:c278), via its own HID++ node.
+    SettingSpec { attr: "rs_accessory_mode", label: "RS Shifter mode", help: "The physical switch position on the standalone RS Shifter & Handbrake.", category: Accessory, kind: Kind::TextField { max_len: 24 }, access: ReadOnly, mode_req: Any },
+    SettingSpec { attr: "rs_shift_actuation", label: "RS shift sensitivity", help: "How far the sequential lever moves before a shift registers. Higher triggers closer to center (1-100%).", category: Accessory, kind: Kind::IntRange { min: 1, max: 100, step: 1, unit: "%" }, access: ReadWrite, mode_req: Any },
+    SettingSpec { attr: "rs_handbrake_actuation", label: "RS handbrake actuation", help: "How far the lever moves before the digital handbrake button registers. Higher triggers sooner (1-100%).", category: Accessory, kind: Kind::IntRange { min: 1, max: 100, step: 1, unit: "%" }, access: ReadWrite, mode_req: Any },
+    SettingSpec { attr: "rs_handbrake_sensitivity", label: "RS handbrake sensitivity", help: "Sets how the analog handbrake responds over its travel. Below 50 is gentler at the start; above 50 responds sooner. 50 restores the built-in linear curve. A custom curve resets when the RS USB cable is disconnected. The device cannot report its slider value, so the displayed value starts at an assumed 50 and tracks changes made in this session.", category: Accessory, kind: Kind::IntRange { min: 1, max: 100, step: 1, unit: "%" }, access: ReadWrite, mode_req: Any },
+    SettingSpec { attr: "rs_save_actuation", label: "Save actuation to device", help: "Store the current shift and digital handbrake trigger points in the RS Shifter's nonvolatile memory. The analog response curve is not included and resets when USB power is removed.", category: Accessory, kind: Kind::Action, access: Action, mode_req: Any },
+];
+
 /// The G923's classic lg4ff-style settings (`range`, `gain`, `autocenter`,
 /// `combine_pedals`, no `wheel_` prefix): a different FFB engine from the
 /// direct-drive wheels above, with its own attribute names and scales, so

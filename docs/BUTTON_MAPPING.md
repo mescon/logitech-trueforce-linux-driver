@@ -81,12 +81,13 @@ joystick. It reports 8 digital buttons:
 
 ## RS Shifter & Handbrake (046d:c278)
 
-Dual-mode sim accessory featuring a physical toggle switch between progressive analog handbrake mode and dual-direction sequential shifter mode.
+Sim accessory with three physical modes: sequential shifter, digital handbrake, and progressive analog handbrake.
 
 ### Connected to the Wheel Base
 
 When connected to a direct-drive wheel base accessory port (RS50 / G PRO):
-- **Handbrake Mode**: Reports as the wheel base's handbrake axis (progressive 0 to 100%).
+- **Analog Handbrake Mode**: Reports as the wheel base's handbrake axis (progressive 0 to 100%).
+- **Digital Handbrake Mode**: Reports `0x122` (`BTN_THUMB2`) when pulled past the actuation point.
 - **Sequential Shifter Mode**: Shift Up (pull back) and Shift Down (push forward) are routed directly by base firmware to the wheel paddle button codes:
   - Shift Up: Right Paddle (`0x124`, `BTN_TOP2`)
   - Shift Down: Left Paddle (`0x125`, `BTN_PINKIE`)
@@ -99,6 +100,7 @@ When connected directly to the PC via USB-C (`046d:c278 Logitech RS Shifter & Ha
 - **Sequential Shifter Mode**: Two digital momentary buttons:
   - Button 0 (`0x120`, `BTN_TRIGGER`): Shift Up (pull back)
   - Button 1 (`0x121`, `BTN_THUMB`): Shift Down (push forward)
+- **Digital Handbrake Mode**: Button 2 (`0x122`, `BTN_THUMB2`) turns on when the lever passes its configured actuation point.
 
 ## Logitech G Racing Adapter (046d:c273)
 

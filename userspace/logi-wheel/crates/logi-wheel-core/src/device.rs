@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 use crate::error::{map_io_error, Error, Mode};
 use crate::kind::Kind;
-use crate::registry::{CLASSIC_REGISTRY, REGISTRY};
+use crate::registry::{ACCESSORY_REGISTRY, CLASSIC_REGISTRY, REGISTRY};
 use crate::setting::{Access, Category, ModeReq, SettingSpec};
+use crate::standalone_rs;
 use crate::sysfs::{RealSysfs, SysfsIo};
 use crate::value::Value;
 use std::path::{Path, PathBuf};
@@ -52,6 +53,8 @@ impl WheelModel {
     /// model-only free function for the same reason as
     /// [`WheelModel::settings`].
     pub fn category_has_content(self, cat: Category) -> bool {
+        // `Accessory` is not a property of the wheel model: it is the
+        // RS Shifter on its own USB cable. See `standalone_rs_present`.
         matches!(cat, Category::Info | Category::Profiles) || self.settings().iter().any(|s| s.category == cat)
     }
 }
@@ -116,6 +119,9 @@ pub fn required_mode(attr: &str) -> Option<&'static str> {
         "wheel_shift_actuation" => Some("shifter"),
         "wheel_handbrake_actuation" => Some("digital-handbrake"),
         "wheel_handbrake_sensitivity" | "wheel_handbrake_curve" => Some("analog-handbrake"),
+        standalone_rs::SHIFT_ATTR => Some("shifter"),
+        standalone_rs::HANDBRAKE_ATTR => Some("digital-handbrake"),
+        standalone_rs::SENSITIVITY_ATTR => Some("analog-handbrake"),
         _ => None,
     }
 }
@@ -547,6 +553,20 @@ impl Device<RealSysfs> {
 }
 
 impl<S: SysfsIo> Device<S> {
+    /// Whether `attr` is served by the standalone RS Shifter's HID++ node.
+    /// Never with a test double behind this device, so unit tests cannot
+    /// reach a shifter that happens to be plugged in.
+    fn standalone_rs_controls(&self, attr: &str) -> bool {
+        standalone_rs::is_attr(attr) && self.io.real_hardware()
+    }
+
+    /// Whether an RS Shifter & Handbrake is connected by its own USB cable.
+    /// Its settings page only makes sense then: on a wheel base's accessory
+    /// port the same settings are the wheel's own (the Pedals page).
+    pub fn standalone_rs_present(&self) -> bool {
+        self.io.real_hardware() && standalone_rs::find_node().is_some()
+    }
+
     pub fn with_io(io: S) -> Device<S> {
         Device { io, model: WheelModel::default(), hid_dir: None, sysfs_key: None, input_name: String::new() }
     }
@@ -642,10 +662,17 @@ impl<S: SysfsIo> Device<S> {
     /// collide (the classic set has no `wheel_` prefix), so a plain attr
     /// lookup does not need to know which wheel is connected.
     pub fn spec(attr: &str) -> Option<&'static SettingSpec> {
-        REGISTRY.iter().find(|s| s.attr == attr).or_else(|| CLASSIC_REGISTRY.iter().find(|s| s.attr == attr))
+        REGISTRY.iter().chain(CLASSIC_REGISTRY).chain(ACCESSORY_REGISTRY).find(|s| s.attr == attr)
     }
 
     pub fn available(&self, attr: &str) -> bool {
+        if self.standalone_rs_controls(attr) {
+            return if attr == standalone_rs::SAVE_ATTR {
+                standalone_rs::save_supported().unwrap_or(false)
+            } else {
+                standalone_rs::find_node().is_some()
+            };
+        }
         if !self.io.exists(attr) {
             return false;
         }
@@ -760,6 +787,9 @@ impl<S: SysfsIo> Device<S> {
         if spec.access == Access::Action {
             return Ok(Value::Trigger);
         }
+        if self.standalone_rs_controls(attr) {
+            return spec.kind.parse(&standalone_rs::read(attr)?);
+        }
         let raw = self.io.read(attr).map_err(|e| map_io_error(&e, attr))?;
         // wheel_mode / wheel_texture_route report words; map to the enum index.
         if let Kind::Enum(variants) = spec.kind {
@@ -785,6 +815,15 @@ impl<S: SysfsIo> Device<S> {
     /// `exists` check plus, at most, one `read` - no extra round trip beyond
     /// what a plain `available`-then-`read` pair already costs.
     pub fn read_supported(&self, attr: &str) -> Result<Option<Value>, Error> {
+        if self.standalone_rs_controls(attr) {
+            if standalone_rs::find_node().is_none() {
+                return Ok(None);
+            }
+            if attr == standalone_rs::SAVE_ATTR && !standalone_rs::save_supported()? {
+                return Ok(None);
+            }
+            return self.read(attr).map(Some);
+        }
         if !self.io.exists(attr) {
             return Ok(None);
         }
@@ -811,6 +850,8 @@ impl<S: SysfsIo> Device<S> {
     /// it cannot be read (no accessory, a driver without the attribute, or
     /// the firmware reporting a value this build does not know).
     pub fn accessory_mode(&self) -> Option<String> {
+        // A base-attached accessory and a separate direct-USB unit may both
+        // be present. The base's wheel_* settings must follow its own mode.
         if !self.io.exists("wheel_accessory_mode") {
             return None;
         }
@@ -889,6 +930,15 @@ impl<S: SysfsIo> Device<S> {
     fn write_checked(&self, spec: &SettingSpec, v: &Value) -> Result<(), Error> {
         let attr = spec.attr;
         spec.kind.validate(v)?;
+        if self.standalone_rs_controls(attr) {
+            if attr == standalone_rs::SAVE_ATTR && matches!(v, Value::Trigger) {
+                return standalone_rs::save_actuation();
+            }
+            if let Value::Int(pct) = v {
+                return standalone_rs::write(attr, *pct as u8);
+            }
+            return Err(Error::Invalid);
+        }
         // Mode gating: reject up front with a WrongMode the UI can act on.
         match spec.mode_req {
             ModeReq::DesktopOnly if self.current_mode()? != Mode::Desktop => {
@@ -1000,6 +1050,7 @@ mod tests {
         assert_eq!(d.read("wheel_led_apply").unwrap(), Value::Trigger);
         // even with the file entirely absent
         assert_eq!(d.read("wheel_calibrate_here").unwrap(), Value::Trigger);
+        assert_eq!(d.read("rs_save_actuation").unwrap(), Value::Trigger);
     }
 
     #[test]
@@ -1333,9 +1384,13 @@ mod tests {
     #[test]
     fn a_dd_wheel_has_content_in_every_category() {
         let d = Device::with_io_and_model(FakeSysfs::new(), WheelModel::Rs50);
-        for cat in Category::ALL {
+        for cat in Category::ALL.iter().filter(|c| **c != Category::Accessory) {
             assert!(d.category_has_content(*cat), "{cat:?}");
         }
+        // The standalone shifter's page depends on that device being
+        // plugged in, not on the wheel model.
+        assert!(!d.category_has_content(Category::Accessory));
+        assert!(!d.standalone_rs_present(), "a test double never reports hardware");
     }
 
     #[test]

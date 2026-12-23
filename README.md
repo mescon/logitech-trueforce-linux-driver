@@ -687,6 +687,20 @@ handbrake curve is live while the two trigger points are not.
 
 ![logi-wheel-gui RS Shifter and Handbrake settings](docs/images/logi-wheel-accessory.png)
 
+On a G923, or any PC without one of those bases, plug the RS Shifter &
+Handbrake straight into the PC by USB. Both apps then show an **RS Shifter &
+Handbrake** page of its own, with or without a wheel connected (press
+**Refresh** if you plugged it in while the app was open). It has the same
+three settings, a live view of the lever, and **Save actuation to device**,
+which stores the shift and digital handbrake trigger points in the shifter.
+Two limits come from the shifter itself. It does not store the analog
+handbrake curve, which returns to linear when the USB cable is unplugged.
+And it cannot report its sensitivity value, so the page starts at 50 and
+follows what you set. The curve drawn on the page is the one the app
+uploads, not a measurement.
+
+![logi-wheel-gui page for an RS Shifter and Handbrake on its own USB cable](docs/images/logi-wheel-rs-standalone.png)
+
 The **RS H-Shifter** works the same way. Plug it into an accessory port on
 the base, and its seven gates and reverse appear as buttons 12 to 20 (button
 19 is not used). The driver also turns on the base's routing for it in

@@ -41,7 +41,7 @@ fn globals() -> Section {
     Section {
         title: "Global",
         bindings: vec![
-            b("1-7", "jump to that view"),
+            b("1-8", "jump to that view"),
             b("Tab", "switch focus: sidebar / content"),
             b("Esc", "close topmost, else back to the sidebar"),
             b("?", "this key list"),
@@ -253,13 +253,14 @@ fn context_section<S: SysfsIo>(app: &App<S>) -> (Section, Scope) {
         keys.push(b("a", "sensitivity/curve for the row's axis"));
     }
     keys.push(b("r", "refresh"));
-    let title = if app.no_wheel {
+    let title = if app.no_wheel && app.category() != Accessory {
         "Settings (no wheel)"
     } else {
         match app.category() {
             Ffb => "Force feedback",
             Steering => "Steering",
             Pedals => "Pedals",
+            Accessory => "RS Shifter & Handbrake",
             Leds => "LIGHTSYNC",
             Profiles => "Profiles / mode",
             Info => "Info / Testing",

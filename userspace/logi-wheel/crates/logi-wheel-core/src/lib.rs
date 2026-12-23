@@ -16,12 +16,13 @@ pub mod driver;
 pub mod evtest;
 pub mod fftest;
 pub mod hidpp;
+pub mod standalone_rs;
 pub mod lightsync;
 pub mod oled;
 pub mod setting;
 pub use setting::{Access, Category, ModeReq, SettingSpec};
 pub mod registry;
-pub use registry::{CLASSIC_REGISTRY, REGISTRY};
+pub use registry::{ACCESSORY_REGISTRY, CLASSIC_REGISTRY, REGISTRY};
 pub mod helpers;
 /// The build identity, shared with every app through the `logi-build-id` crate.
 pub mod version {

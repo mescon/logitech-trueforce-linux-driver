@@ -3025,6 +3025,7 @@ dependencies = [
 name = "logi-wheel-core"
 version = "0.43.6"
 dependencies = [
+ "libc",
  "logi-build-id",
 ]
 

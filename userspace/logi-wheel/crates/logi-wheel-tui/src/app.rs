@@ -398,6 +398,9 @@ pub struct App<S: SysfsIo> {
     /// red header note, Setup and the Info monitor keep working, and `r`
     /// queues a re-discovery. Refreshed by `adopt_device`.
     pub no_wheel: bool,
+    /// An RS Shifter & Handbrake is connected by its own USB cable. Checked
+    /// at start and on every reload (`r`), so plugging it in takes one `r`.
+    pub standalone_rs: bool,
     /// Why there is no wheel, and what would fix it. Empty until the
     /// no-wheel state is actually reached, and only ever filled by the
     /// real-run loop in `main`: the checks read the real `/sys`, and this
@@ -522,6 +525,7 @@ impl<S: SysfsIo> App<S> {
             onboard: None,
             pending_shim: None,
             no_wheel: false,
+            standalone_rs: false,
             diagnosis: Vec::new(),
             retry_requested: false,
             driver_version_path: PathBuf::from(logi_wheel_core::driver::MODULE_VERSION_PATH),
@@ -584,6 +588,11 @@ impl<S: SysfsIo> App<S> {
     /// those entries would only ever open onto a blank page. See
     /// `Device::category_has_content`.
     pub fn category_applicable(&self, cat: Category) -> bool {
+        // The standalone RS Shifter's page follows that device, not the
+        // wheel model: shown only while it is plugged in by USB.
+        if cat == Category::Accessory {
+            return self.standalone_rs;
+        }
         self.device.category_has_content(cat)
     }
 
@@ -670,6 +679,11 @@ impl<S: SysfsIo> App<S> {
     }
 
     pub fn reload(&mut self) {
+        // Tests set the flag by hand; a test double never reports hardware.
+        #[cfg(not(test))]
+        {
+            self.standalone_rs = self.device.standalone_rs_present();
+        }
         // Refresh the cached info snapshot every reload (view entry, `r`,
         // drift-triggered reload): draws in between reuse it via `info()`
         // instead of re-reading sysfs themselves.
@@ -684,7 +698,7 @@ impl<S: SysfsIo> App<S> {
         }
         // Without a wheel there is nothing to read: every device category
         // (Info included) shows its empty state instead of rows.
-        if self.no_wheel {
+        if self.no_wheel && self.category() != Category::Accessory {
             self.rows.clear();
             self.row_idx = 0;
             return;
@@ -782,8 +796,12 @@ impl<S: SysfsIo> App<S> {
     /// connected G923 only ever shows its own four classic settings rather
     /// than every DD wheel row marked unavailable.
     fn registry_rows(&self, cat: Category) -> Vec<Row> {
-        self.device
-            .settings()
+        let settings = if cat == Category::Accessory {
+            logi_wheel_core::ACCESSORY_REGISTRY
+        } else {
+            self.device.settings()
+        };
+        settings
             .iter()
             .filter(|s| s.category == cat)
             .map(|s| Row {
@@ -2481,7 +2499,7 @@ impl<S: SysfsIo> App<S> {
     }
 
     /// The global navigation keys, live in every view once no text-entry
-    /// state is active: the digit jumps (1-7 land on that sidebar entry
+    /// state is active: the digit jumps (1-8 land on that sidebar entry
     /// with content focus), Tab (toggle sidebar/content focus), `?` (the
     /// help overlay) and q (quit, no confirmation). Returns whether the
     /// key was one of them.
@@ -3135,7 +3153,7 @@ impl<S: SysfsIo> App<S> {
             // Without a wheel, r queues a re-discovery instead of a
             // (pointless) reload; the main loop runs it.
             Char('r') => {
-                if self.no_wheel {
+                if self.no_wheel && self.category() != Category::Accessory {
                     self.retry_requested = true;
                     self.status = "retrying wheel discovery...".to_string();
                 } else {
@@ -3415,24 +3433,29 @@ mod tests {
         assert!(a.category_applicable(Category::Ffb));
         assert!(a.category_applicable(Category::Steering));
         assert!(a.category_applicable(Category::Pedals));
+        assert!(!a.category_applicable(Category::Accessory), "no standalone shifter, no page");
         assert!(a.category_applicable(Category::Info));
 
-        // Digit 5 (LIGHTSYNC) is inert: nothing there to jump to. Digit 6
+        // Digit 6 (LIGHTSYNC) is inert: nothing there to jump to. Digit 7
         // (Profiles) works: the computer-side store still has content, even
         // with no onboard slots. (Category order is Info, Ffb, Steering,
-        // Pedals, Leds, Profiles: digits 1-6.)
+        // Pedals, Accessory, Leds, Profiles: digits 1-7, Setup is 8.)
         let mut a = g923_app();
+        a.standalone_rs = true;
+        assert!(a.category_applicable(Category::Accessory), "shown while the shifter is on USB");
         a.focus = Focus::Sidebar;
         let before = a.category();
-        a.on_key(KeyCode::Char('5'));
+        a.on_key(KeyCode::Char('6'));
         assert_eq!(a.category(), before, "no LIGHTSYNC content to jump to");
         assert_eq!(a.focus, Focus::Sidebar, "an inert digit does not steal focus");
-        a.on_key(KeyCode::Char('6'));
+        a.on_key(KeyCode::Char('7'));
         assert_eq!(a.category(), Category::Profiles, "Profiles has content to jump to");
         assert_eq!(a.focus, Focus::Content, "a jump lands ready to work");
 
-        // Up/Down (move_cat) skips Leds but still stops at Profiles.
+        // Up/Down (move_cat) visits Accessory, skips Leds, then Profiles.
         a.cat_idx = Category::ALL.iter().position(|c| *c == Category::Pedals).unwrap();
+        a.move_cat(1);
+        assert_eq!(a.category(), Category::Accessory);
         a.move_cat(1);
         assert_eq!(a.category(), Category::Profiles, "skips Leds going forward, to Profiles");
         a.move_cat(1);
@@ -3440,7 +3463,9 @@ mod tests {
         a.move_cat(-1);
         assert_eq!(a.category(), Category::Profiles);
         a.move_cat(-1);
-        assert_eq!(a.category(), Category::Pedals, "skips Leds going backward too");
+        assert_eq!(a.category(), Category::Accessory, "skips Leds going backward too");
+        a.move_cat(-1);
+        assert_eq!(a.category(), Category::Pedals);
     }
 
     #[test]
@@ -3448,10 +3473,10 @@ mod tests {
         use crossterm::event::KeyCode;
         let mut a = g923_app();
         a.focus = Focus::Sidebar;
-        // Digit-jump through every category (1..=6) plus Setup (7): none of
+        // Digit-jump through every category (1..=7) plus Setup (8): none of
         // these may panic for a wheel whose registry has no Leds/Info rows
         // at all (Profiles always has the computer-side store).
-        for d in '1'..='7' {
+        for d in '1'..='8' {
             a.on_key(KeyCode::Char(d));
         }
     }
@@ -3460,16 +3485,16 @@ mod tests {
 
     #[test]
     fn digit_jumps_land_on_the_view_with_content_focus() {
-        // Category order is Info, Ffb, Steering, Pedals, Leds, Profiles:
-        // digit 1 is Info, 5 is LIGHTSYNC, 7 is Setup.
+        // Category order is Info, Ffb, Steering, Pedals, Accessory, Leds,
+        // Profiles: digit 1 is Info, 6 is LIGHTSYNC, 8 is Setup.
         use crossterm::event::KeyCode;
         let mut a = app();
         a.focus = Focus::Sidebar;
-        a.on_key(KeyCode::Char('5'));
-        assert_eq!(a.category(), Category::Leds, "5 is the LIGHTSYNC entry");
+        a.on_key(KeyCode::Char('6'));
+        assert_eq!(a.category(), Category::Leds, "6 is the LIGHTSYNC entry");
         assert_eq!(a.focus, Focus::Content, "a jump lands ready to work");
-        a.on_key(KeyCode::Char('7'));
-        assert!(a.is_setup(), "7 is the Setup entry");
+        a.on_key(KeyCode::Char('8'));
+        assert!(a.is_setup(), "8 is the Setup entry");
         a.on_key(KeyCode::Char('1'));
         assert_eq!(a.category(), Category::Info, "1 is the Info entry");
         // Out-of-range digits do nothing (but never fall through).
@@ -3864,7 +3889,9 @@ mod tests {
         let mut a = app();
         // step through every real category, landing on Setup right after
         // the last one.
-        for _ in 0..Category::ALL.len() {
+        // One step per category this device shows (the standalone shifter's
+        // page is skipped while none is plugged in), then Setup.
+        for _ in 0..Category::ALL.iter().filter(|c| a.category_applicable(**c)).count() {
             a.move_cat(1);
         }
         assert!(a.is_setup(), "cat_idx {} should be the Setup entry", a.cat_idx);
@@ -4081,7 +4108,9 @@ mod tests {
     fn setup_view_ignores_row_and_edit_keys() {
         use crossterm::event::KeyCode;
         let mut a = app();
-        for _ in 0..Category::ALL.len() {
+        // One step per category this device shows (the standalone shifter's
+        // page is skipped while none is plugged in), then Setup.
+        for _ in 0..Category::ALL.iter().filter(|c| a.category_applicable(**c)).count() {
             a.move_cat(1);
         }
         assert!(a.is_setup());
@@ -5779,10 +5808,15 @@ mod tests {
     #[test]
     fn no_wheel_starts_into_the_shell_with_empty_categories() {
         let mut a = no_wheel_app();
-        // Every device category shows the empty state (no rows), Setup
-        // stays a full page.
+        a.standalone_rs = true;
+        // The standalone accessory category remains independent of wheel
+        // discovery; other device categories show their empty state.
         for _ in 0..Category::ALL.len() + 1 {
-            assert!(a.rows.is_empty(), "no rows in the no-wheel state (cat {})", a.cat_idx);
+            if !a.is_setup() && a.category() == Category::Accessory {
+                assert_eq!(a.rows.len(), logi_wheel_core::ACCESSORY_REGISTRY.len());
+            } else {
+                assert!(a.rows.is_empty(), "no rows in the no-wheel state (cat {})", a.cat_idx);
+            }
             a.move_cat(1);
         }
     }
@@ -5875,7 +5909,9 @@ mod tests {
     fn no_wheel_setup_stays_usable() {
         use crossterm::event::KeyCode;
         let mut a = no_wheel_app();
-        for _ in 0..Category::ALL.len() {
+        // One step per category this device shows (the standalone shifter's
+        // page is skipped while none is plugged in), then Setup.
+        for _ in 0..Category::ALL.iter().filter(|c| a.category_applicable(**c)).count() {
             a.move_cat(1);
         }
         assert!(a.is_setup());
