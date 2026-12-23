@@ -8,6 +8,12 @@ pub trait SysfsIo {
     fn read(&self, attr: &str) -> io::Result<String>;
     fn write(&self, attr: &str, val: &str) -> io::Result<()>;
     fn exists(&self, attr: &str) -> bool;
+    /// Whether this is the machine's real sysfs. Settings that live on
+    /// another device (the standalone RS Shifter's own HID++ node) are
+    /// only reached when it is, so a test double never opens hardware.
+    fn real_hardware(&self) -> bool {
+        false
+    }
 }
 
 pub struct RealSysfs {
@@ -29,6 +35,9 @@ impl SysfsIo for RealSysfs {
     }
     fn exists(&self, attr: &str) -> bool {
         self.dir.join(attr).exists()
+    }
+    fn real_hardware(&self) -> bool {
+        true
     }
 }
 

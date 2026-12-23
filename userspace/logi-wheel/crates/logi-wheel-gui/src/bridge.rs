@@ -745,8 +745,16 @@ pub fn to_setting_row_with_error(row: &Row, error: Option<&str>) -> SettingRow {
 /// can never disagree about which row is at which index - the failure mode
 /// task 22 ran into when it left the labels list as the untouched
 /// `Category::ALL` and tried to hide widgets after the fact instead.
-pub fn visible_categories(model: WheelModel) -> Vec<Category> {
-    Category::ALL.iter().copied().filter(|c| model.category_has_content(*c)).collect()
+///
+/// `Accessory` is the exception: it is the RS Shifter & Handbrake on its
+/// own USB cable, a separate device, so it is listed while that device is
+/// plugged in (`standalone_rs`) whatever the wheel.
+pub fn visible_categories(model: WheelModel, standalone_rs: bool) -> Vec<Category> {
+    Category::ALL
+        .iter()
+        .copied()
+        .filter(|c| if *c == Category::Accessory { standalone_rs } else { model.category_has_content(*c) })
+        .collect()
 }
 
 /// Sidebar labels for `visible`, in the order the index the sidebar reports
@@ -1929,7 +1937,7 @@ mod tests {
 
     #[test]
     fn category_labels_model_has_one_label_per_category_in_order() {
-        let visible = visible_categories(WheelModel::Rs50);
+        let visible = visible_categories(WheelModel::Rs50, true);
         assert_eq!(visible, Category::ALL);
         let model = category_labels_model(&visible);
         let labels: Vec<String> = model.iter().map(|s| s.to_string()).collect();
@@ -1939,7 +1947,7 @@ mod tests {
 
     #[test]
     fn category_at_and_index_of_round_trip_for_every_category() {
-        let visible = visible_categories(WheelModel::Rs50);
+        let visible = visible_categories(WheelModel::Rs50, true);
         for cat in Category::ALL {
             let idx = index_of(&visible, *cat);
             assert_eq!(category_at(&visible, idx), *cat);
@@ -1948,7 +1956,7 @@ mod tests {
 
     #[test]
     fn category_at_clamps_out_of_range_indices() {
-        let visible = visible_categories(WheelModel::Rs50);
+        let visible = visible_categories(WheelModel::Rs50, false);
         assert_eq!(category_at(&visible, -1), Category::ALL[0]);
         assert_eq!(category_at(&visible, 9999), *Category::ALL.last().unwrap());
     }
@@ -1958,7 +1966,7 @@ mod tests {
         // No LIGHTSYNC strip at all, so that page is dropped; Profiles stays
         // (the computer-side store still snapshots its four settings, even
         // with no onboard slots to show alongside it).
-        let visible = visible_categories(WheelModel::G923);
+        let visible = visible_categories(WheelModel::G923, false);
         assert!(!visible.contains(&Category::Leds));
         assert!(visible.contains(&Category::Profiles));
         assert!(visible.contains(&Category::Info));
@@ -1970,20 +1978,23 @@ mod tests {
     #[test]
     fn visible_categories_keeps_every_category_for_a_dd_wheel() {
         for model in [WheelModel::Rs50, WheelModel::GPro, WheelModel::Unknown] {
-            assert_eq!(visible_categories(model), Category::ALL, "{model:?}");
+            assert_eq!(visible_categories(model, true), Category::ALL, "{model:?}");
+            assert!(!visible_categories(model, false).contains(&Category::Accessory), "{model:?}");
         }
+        // The standalone shifter's page does not depend on the wheel.
+        assert!(visible_categories(WheelModel::G923, true).contains(&Category::Accessory));
     }
 
     #[test]
     fn index_of_returns_negative_one_for_a_hidden_category() {
-        let visible = visible_categories(WheelModel::G923);
+        let visible = visible_categories(WheelModel::G923, false);
         assert_eq!(index_of(&visible, Category::Leds), -1);
         assert_ne!(index_of(&visible, Category::Profiles), -1, "Profiles stays selectable on a G923");
     }
 
     #[test]
     fn category_labels_model_for_a_g923_excludes_leds_but_keeps_profiles() {
-        let visible = visible_categories(WheelModel::G923);
+        let visible = visible_categories(WheelModel::G923, false);
         let model = category_labels_model(&visible);
         let labels: Vec<String> = model.iter().map(|s| s.to_string()).collect();
         assert!(!labels.contains(&Category::Leds.label().to_string()));

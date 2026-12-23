@@ -41,7 +41,7 @@ fn globals() -> Section {
     Section {
         title: "Global",
         bindings: vec![
-            b("1-7", "jump to that view"),
+            b("1-8", "jump to that view"),
             b("Tab", "switch focus: sidebar / content"),
             b("Esc", "close topmost, else back to the sidebar"),
             b("?", "this key list"),

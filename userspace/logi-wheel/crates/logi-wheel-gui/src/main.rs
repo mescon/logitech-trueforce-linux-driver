@@ -1356,7 +1356,7 @@ fn main() -> Result<(), slint::PlatformError> {
     // this same list, via `rebuild_sidebar`, so the two can never disagree
     // about which row is at which index.
     let visible_categories: Arc<Mutex<Vec<Category>>> =
-        Arc::new(Mutex::new(bridge::visible_categories(WheelModel::default())));
+        Arc::new(Mutex::new(bridge::visible_categories(WheelModel::default(), logi_wheel_core::standalone_rs::find_node().is_some())));
     rebuild_sidebar(&app, &visible_categories.lock().unwrap());
     app.set_project_url(logi_wheel_core::PROJECT_URL.into());
     app.on_open_url(|url| open_in_browser(&url));
@@ -1845,7 +1845,7 @@ fn main() -> Result<(), slint::PlatformError> {
                             &app,
                             &visible_categories,
                             &current_category,
-                            bridge::visible_categories(info.model),
+                            bridge::visible_categories(info.model, logi_wheel_core::standalone_rs::find_node().is_some()),
                         );
                     }
                     Response::NoWheel(message) => {
@@ -1871,7 +1871,7 @@ fn main() -> Result<(), slint::PlatformError> {
                             &app,
                             &visible_categories,
                             &current_category,
-                            bridge::visible_categories(WheelModel::default()),
+                            bridge::visible_categories(WheelModel::default(), logi_wheel_core::standalone_rs::find_node().is_some()),
                         );
                     }
                     Response::Profiles { names, status, error } => {

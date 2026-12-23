@@ -7,18 +7,22 @@ the contract is "it works on RS50 and G Pro as listed here".
 
 ## Unreleased
 
-**The standalone USB RS Shifter & Handbrake now has mode, actuation and curve
-controls in Logi Wheel on a G923.** The Pedals page shows the physical
-mode, sequential shift sensitivity, digital handbrake actuation, and analog
-handbrake sensitivity.
-These use the shifter's own HID++ interface and disappear when it is
-unplugged. A narrow udev rule grants the active desktop user access to
-that interface. The standalone unit cannot report its current sensitivity
-slider value, so the displayed value assumes the factory default of 50 until
-changed in this session; setting 50 restores the built-in linear curve.
-The Info / Testing page now shows the RS mode and an animated lever with
-live shift direction or handbrake travel. Save To Device and persistence
-after reconnecting the accessory remain unverified.
+**The RS Shifter & Handbrake can be set up when it is plugged straight into
+the PC.** That is how it is used with a G923, which has no accessory port.
+Until now its three settings were only reachable through an RS50 or G PRO
+base. Both apps gain an **RS Shifter & Handbrake** page that appears while
+the shifter is connected by its own USB cable, with or without a wheel: the
+switch position, shift sensitivity, digital handbrake actuation and analog
+handbrake sensitivity, plus a live view of the lever. **Save actuation to
+device** stores the two trigger points in the shifter so they survive an
+unplug. The analog curve is not stored by the shifter and returns to linear
+when it loses power, and the shifter cannot report its sensitivity value,
+so the page starts at 50 and follows what you set. The Info / Testing page
+now draws the lever and its mode for either connection. In `logi-wheel`
+the number keys after 4 move up by one (LIGHTSYNC is 6, Profiles 7, Setup
+8). The udev rule gives the desktop user access to the shifter's settings
+interface. Thanks to StonyTark1117 for the work and the hardware testing
+(#175, #176, #177).
 
 ## 0.43.6 - 2026-12-08
 

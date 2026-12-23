@@ -53,8 +53,9 @@ impl WheelModel {
     /// model-only free function for the same reason as
     /// [`WheelModel::settings`].
     pub fn category_has_content(self, cat: Category) -> bool {
-        matches!(cat, Category::Info | Category::Profiles | Category::Accessory)
-            || self.settings().iter().any(|s| s.category == cat)
+        // `Accessory` is not a property of the wheel model: it is the
+        // RS Shifter on its own USB cable. See `standalone_rs_present`.
+        matches!(cat, Category::Info | Category::Profiles) || self.settings().iter().any(|s| s.category == cat)
     }
 }
 
@@ -552,8 +553,18 @@ impl Device<RealSysfs> {
 }
 
 impl<S: SysfsIo> Device<S> {
+    /// Whether `attr` is served by the standalone RS Shifter's HID++ node.
+    /// Never with a test double behind this device, so unit tests cannot
+    /// reach a shifter that happens to be plugged in.
     fn standalone_rs_controls(&self, attr: &str) -> bool {
-        standalone_rs::is_attr(attr)
+        standalone_rs::is_attr(attr) && self.io.real_hardware()
+    }
+
+    /// Whether an RS Shifter & Handbrake is connected by its own USB cable.
+    /// Its settings page only makes sense then: on a wheel base's accessory
+    /// port the same settings are the wheel's own (the Pedals page).
+    pub fn standalone_rs_present(&self) -> bool {
+        self.io.real_hardware() && standalone_rs::find_node().is_some()
     }
 
     pub fn with_io(io: S) -> Device<S> {
@@ -1373,9 +1384,13 @@ mod tests {
     #[test]
     fn a_dd_wheel_has_content_in_every_category() {
         let d = Device::with_io_and_model(FakeSysfs::new(), WheelModel::Rs50);
-        for cat in Category::ALL {
+        for cat in Category::ALL.iter().filter(|c| **c != Category::Accessory) {
             assert!(d.category_has_content(*cat), "{cat:?}");
         }
+        // The standalone shifter's page depends on that device being
+        // plugged in, not on the wheel model.
+        assert!(!d.category_has_content(Category::Accessory));
+        assert!(!d.standalone_rs_present(), "a test double never reports hardware");
     }
 
     #[test]

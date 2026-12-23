@@ -82,7 +82,7 @@ footer render from the same table, so they are the authoritative reference.
 
 | Key | Action |
 |-----|--------|
-| 1-7 | Jump straight to that sidebar view |
+| 1-8 | Jump straight to that sidebar view |
 | Tab | Switch focus between the sidebar and the content pane |
 | Esc | Close the topmost editor / overlay, else back to the sidebar |
 | ? | The full key list for the current context |

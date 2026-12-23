@@ -215,6 +215,16 @@ pub(crate) fn request<T: HidppIo>(
         {
             return Some(resp[4..].to_vec());
         }
+        // The device's own "no" to this request (HID++ 2.0 error 0xff, or
+        // the 1.0 form 0x8f): final, so do not sit out the timeout.
+        if resp.len() >= 5
+            && resp[1] == device_index
+            && matches!(resp[2], 0xff | 0x8f)
+            && resp[3] == feature_index
+            && resp[4] == (function | SW_ID)
+        {
+            return None;
+        }
     }
 }
 
@@ -794,6 +804,18 @@ mod tests {
         r.extend_from_slice(params);
         r.resize(20, 0);
         r
+    }
+
+    #[test]
+    fn request_stops_at_an_error_reply_for_itself() {
+        let mut io = MockIo::default();
+        // The error form of a reply to feature index 0x11, function 0x20:
+        // 0xff where the index goes, then the index, fn|sw, and the code.
+        io.push(long_reply(0xff, 0xff, 0x11, &[0x20 | SW_ID, 0x02]));
+        // A later, valid-looking reply must not be consumed.
+        io.push(long_reply(0xff, 0x11, 0x20 | SW_ID, &[1]));
+        assert!(request(&mut io, 0xff, 0x11, 0x20, &[9, 9]).is_none());
+        assert_eq!(io.responses.len(), 1);
     }
 
     #[test]

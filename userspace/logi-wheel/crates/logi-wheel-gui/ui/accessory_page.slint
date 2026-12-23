@@ -60,7 +60,8 @@ export component AccessoryPreview inherits Rectangle {
                 color: Theme.text-color;
             }
             Text {
-                text: root.mode == "shifter"
+                text: !root.connected || root.mode == "" ? ""
+                    : root.mode == "shifter"
                     ? "Move the lever to the shifter mount hole before testing."
                     : "Move the lever to the handbrake mount hole before testing.";
                 font-size: 11px;
@@ -99,8 +100,7 @@ export component AccessoryPreview inherits Rectangle {
                     }
                 }
                 VerticalLayout {
-                    alignment: center;
-                    spacing: 4px;
+                    height: 168px;
                     Text { text: "100%"; font-size: 10px; color: Theme.muted-text-color; }
                     Rectangle { vertical-stretch: 1; }
                     Text { text: "Output"; font-size: 10px; color: Theme.muted-text-color; }
@@ -109,7 +109,7 @@ export component AccessoryPreview inherits Rectangle {
                 }
             }
             Text {
-                text: "Input 0–100%  ·  selected curve " + root.sensitivity + "% (predicted; no readback)";
+                text: "Input 0-100%  ·  selected curve " + root.sensitivity + "% (predicted; no readback)";
                 font-size: 10px;
                 color: Theme.muted-text-color;
             }

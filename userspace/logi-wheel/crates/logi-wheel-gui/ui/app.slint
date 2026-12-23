@@ -669,7 +669,9 @@ export component App inherits Window {
             // Sidebar: one row per `Category::ALL`, with a clear
             // accent-colored highlight on the selected entry.
             Rectangle {
-                width: 200px;
+                // Wide enough for the longest label in bold
+                // ("RS Shifter & Handbrake").
+                width: 216px;
                 background: Palette.alternate-background;
 
                 VerticalLayout {
