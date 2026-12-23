@@ -624,6 +624,14 @@ fn dispatch<S: SysfsIo>(
 ) {
     match vm {
         Some(v) => handle(v, req, on_response),
+        None if request_category(&req) == Some(Category::Accessory) => {
+            // The direct-USB RS is its own device. Its page remains usable
+            // when no wheel is connected or bound to our kernel driver.
+            let accessory = ViewModel::new(Device::with_io(RealSysfs::new(
+                std::path::PathBuf::from("/dev/null"),
+            )));
+            handle(&accessory, req, on_response);
+        }
         None => on_response(Response::NoWheel(no_wheel_msg.to_string())),
     }
 }

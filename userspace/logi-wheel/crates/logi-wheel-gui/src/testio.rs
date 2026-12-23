@@ -479,6 +479,99 @@ impl Drop for Reader {
     }
 }
 
+/// Standalone RS input monitor for the accessory page. It deliberately has
+/// no wheel argument: the c278 works with another wheel or with no wheel.
+pub struct AccessoryReader {
+    stop: Arc<AtomicBool>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl AccessoryReader {
+    pub fn start(on_snapshot: impl Fn(Snapshot) + Send + 'static) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread_stop = stop.clone();
+        let handle = std::thread::spawn(move || {
+            let mut file: Option<std::fs::File> = None;
+            let mut snapshot = Snapshot::default();
+            let mut last_hotplug = Instant::now() - HOTPLUG_INTERVAL;
+            let mut last_push = Instant::now() - PUSH_INTERVAL;
+            let mut pending = false;
+            while !thread_stop.load(Ordering::Relaxed) {
+                let mut changed = false;
+                if last_hotplug.elapsed() >= HOTPLUG_INTERVAL {
+                    last_hotplug = Instant::now();
+                    if file.is_none() {
+                        file = open_standalone_handbrake("");
+                    }
+                    let connected = file.is_some();
+                    if connected != snapshot.handbrake_connected {
+                        snapshot = Snapshot::default();
+                        snapshot.handbrake_connected = connected;
+                        changed = true;
+                    }
+                    if connected {
+                        if let Some(mode) = read_rs_mode(true, false, None) {
+                            if mode != snapshot.rs_mode {
+                                snapshot.rs_mode = mode;
+                                changed = true;
+                            }
+                        }
+                        if let Some((axis, up, down, digital)) =
+                            file.as_ref().and_then(current_handbrake_input)
+                        {
+                            let axis = scale_rs_handbrake(axis);
+                            if snapshot.axes[3] != axis || snapshot.seq_shift_up != up
+                                || snapshot.seq_shift_down != down
+                                || snapshot.digital_handbrake != digital
+                            {
+                                snapshot.axes[3] = axis;
+                                snapshot.seq_shift_up = up;
+                                snapshot.seq_shift_down = down;
+                                snapshot.digital_handbrake = digital;
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+                if let Some(ref mut input) = file {
+                    match poll_standalone_handbrake(input, &mut snapshot, None, None) {
+                        Ok(event_changed) => changed |= event_changed,
+                        Err(()) => {
+                            file = None;
+                            snapshot = Snapshot::default();
+                            changed = true;
+                        }
+                    }
+                }
+                pending |= changed;
+                if pending && last_push.elapsed() >= PUSH_INTERVAL {
+                    on_snapshot(snapshot.clone());
+                    last_push = Instant::now();
+                    pending = false;
+                }
+                std::thread::sleep(POLL_SLEEP);
+            }
+        });
+        Self { stop, handle: Some(handle) }
+    }
+
+    pub fn stop(mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+impl Drop for AccessoryReader {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
 /// Poll standalone USB RS H-Shifter events, updating gear and connection status.
 fn poll_standalone_shifter(s_file: &mut std::fs::File, snapshot: &mut Snapshot) -> Result<bool, ()> {
     let mut s_buf = [0u8; EVENT_SIZE * 32];

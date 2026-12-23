@@ -999,6 +999,16 @@ enumerates each catalog on every init:
     request for a band that does not exist (e.g. `(1,1)`) returns error
     `0x2a`.
 
+    On the standalone USB `046d:c278`, `fn0` returns `02 01` followed by
+    padding. G HUB exposes its Save To Device button when the second byte's
+    bit 0 (`saveToNVMSupported`) is set. Analysis of the installed G HUB
+    agent's `Feature80B1BandedAxis::saveToNVS` and `reloadFromNVS` methods
+    identifies function indices 10 and 11 respectively, each with a one-byte
+    group argument. The standalone app uses fn10 for group 0 (sequential
+    shift) and group 1 (digital handbrake) only after checking that capability.
+    This does not establish whether the separate `0x80A4` analog response
+    curve persists after power loss; that needs an unplug/replug check.
+
     G Hub's scales are both linear in the 1-100 range its UI accepts (it
     refuses 0):
 

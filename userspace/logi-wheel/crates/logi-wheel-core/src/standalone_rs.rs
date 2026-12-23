@@ -6,6 +6,7 @@ use crate::error::Error;
 use crate::hidpp::{self, HidppIo, RealHidppIo};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::Mutex;
 
 const BAND_FEATURE: u16 = 0x80b1;
 const MODE_FEATURE: u16 = 0x1b30;
@@ -17,14 +18,19 @@ pub const MODE_ATTR: &str = "rs_accessory_mode";
 pub const SHIFT_ATTR: &str = "rs_shift_actuation";
 pub const HANDBRAKE_ATTR: &str = "rs_handbrake_actuation";
 pub const SENSITIVITY_ATTR: &str = "rs_handbrake_sensitivity";
+pub const SAVE_ATTR: &str = "rs_save_actuation";
 // 0x80A4 reports the number of loaded points, but cannot read the slider
 // value back. G HUB's factory setting is 50. This is only a session hint.
 static LAST_SENSITIVITY: AtomicU8 = AtomicU8::new(50);
+// The test monitor polls the physical mode while the settings worker reads
+// and writes other features. HID++ replies on separate opens of this same
+// hidraw interface can otherwise be consumed by the wrong request.
+static DEVICE_IO_LOCK: Mutex<()> = Mutex::new(());
 
 pub fn is_attr(attr: &str) -> bool {
     matches!(
         attr,
-        MODE_ATTR | SHIFT_ATTR | HANDBRAKE_ATTR | SENSITIVITY_ATTR
+        MODE_ATTR | SHIFT_ATTR | HANDBRAKE_ATTR | SENSITIVITY_ATTR | SAVE_ATTR
     )
 }
 
@@ -92,6 +98,25 @@ fn band<T: HidppIo>(io: &mut T, group: u8, direction: u8) -> Result<i32, Error> 
     Ok(i32::from_le_bytes(bytes))
 }
 
+/// BANDED_AXIS fn0 reports [group_count][save_to_NVM_supported]. G HUB
+/// checks this capability before showing its Save To Device control.
+pub fn save_supported_with<T: HidppIo>(io: &mut T) -> Result<bool, Error> {
+    let info = req(io, BAND_FEATURE, 0x00, &[])?;
+    Ok(info.get(1).is_some_and(|flag| flag & 1 != 0))
+}
+
+/// G HUB's Feature80B1BandedAxis::saveToNVS issues function 10 with a
+/// one-byte group index; its matching reloadFromNVS issues function 11.
+/// Save both actuation groups, leaving the analog response curve untouched.
+pub fn save_actuation_with<T: HidppIo>(io: &mut T) -> Result<(), Error> {
+    if !save_supported_with(io)? {
+        return Err(Error::Unsupported);
+    }
+    req(io, BAND_FEATURE, 0xa0, &[0])?;
+    req(io, BAND_FEATURE, 0xa0, &[1])?;
+    Ok(())
+}
+
 fn put_band<T: HidppIo>(io: &mut T, group: u8, direction: u8, value: i32) -> Result<(), Error> {
     let mut params = vec![group, direction];
     params.extend_from_slice(&value.to_le_bytes());
@@ -103,7 +128,11 @@ fn percent(value: i32, scale: i64) -> u8 {
     ((i64::from(value).abs() * 100 + scale / 2) / scale).clamp(0, 100) as u8
 }
 
-fn sensitivity_curve(sensitivity: u8) -> [u16; 64] {
+/// The exact 64-point curve uploaded for the slider value. The GUI uses it
+/// for a predicted response preview; the evdev node reports only one axis,
+/// so the preview does not claim to measure the firmware's internal input.
+pub fn sensitivity_curve(sensitivity: u8) -> [u16; 64] {
+    let sensitivity = sensitivity.clamp(1, 100);
     let px = u64::from(100 - sensitivity) * 65535 / 100;
     let py = u64::from(sensitivity) * 65535 / 100;
     let mut points = Vec::with_capacity(64);
@@ -130,6 +159,20 @@ fn sensitivity_curve(sensitivity: u8) -> [u16; 64] {
         *output = y0 + (u32::from(y1 - y0) * u32::from(x - x0) / u32::from(x1 - x0)) as u16;
     }
     curve
+}
+
+/// Interpolate the uploaded curve at a 0..65535 live axis reading.
+pub fn preview_output(sensitivity: u8, input: u16) -> u16 {
+    let curve = sensitivity_curve(sensitivity);
+    let position = u32::from(input) * 63;
+    let index = (position / 65535) as usize;
+    if index >= 63 {
+        return curve[63];
+    }
+    let fraction = position % 65535;
+    let lo = u32::from(curve[index]);
+    let hi = u32::from(curve[index + 1]);
+    (lo + (hi - lo) * fraction / 65535) as u16
 }
 
 fn put_sensitivity<T: HidppIo>(io: &mut T, sensitivity: u8) -> Result<(), Error> {
@@ -208,15 +251,31 @@ pub fn write_with<T: HidppIo>(io: &mut T, attr: &str, pct: u8) -> Result<(), Err
 }
 
 pub fn read(attr: &str) -> Result<String, Error> {
+    let _guard = DEVICE_IO_LOCK.lock().map_err(|e| Error::Io(e.to_string()))?;
     let node = find_node().ok_or(Error::Unsupported)?;
     let mut io = RealHidppIo::open(&node).map_err(|e| Error::Io(e.to_string()))?;
     read_with(&mut io, attr)
 }
 
 pub fn write(attr: &str, pct: u8) -> Result<(), Error> {
+    let _guard = DEVICE_IO_LOCK.lock().map_err(|e| Error::Io(e.to_string()))?;
     let node = find_node().ok_or(Error::Unsupported)?;
     let mut io = RealHidppIo::open(&node).map_err(|e| Error::Io(e.to_string()))?;
     write_with(&mut io, attr, pct)
+}
+
+pub fn save_supported() -> Result<bool, Error> {
+    let _guard = DEVICE_IO_LOCK.lock().map_err(|e| Error::Io(e.to_string()))?;
+    let node = find_node().ok_or(Error::Unsupported)?;
+    let mut io = RealHidppIo::open(&node).map_err(|e| Error::Io(e.to_string()))?;
+    save_supported_with(&mut io)
+}
+
+pub fn save_actuation() -> Result<(), Error> {
+    let _guard = DEVICE_IO_LOCK.lock().map_err(|e| Error::Io(e.to_string()))?;
+    let node = find_node().ok_or(Error::Unsupported)?;
+    let mut io = RealHidppIo::open(&node).map_err(|e| Error::Io(e.to_string()))?;
+    save_actuation_with(&mut io)
 }
 
 #[cfg(test)]
@@ -326,5 +385,32 @@ mod tests {
         io.replies.push_back(response(0x10, 0x60, &[]));
         write_with(&mut io, SENSITIVITY_ATTR, 50).unwrap();
         assert_eq!(&io.writes[49][..5], &[0x10, 0xff, 0x10, 0x6a, 0]);
+    }
+
+    #[test]
+    fn save_actuation_requires_nvm_capability_and_saves_both_groups() {
+        let mut unsupported = Mock::default();
+        unsupported.replies.push_back(response(0, 0, &[0x11]));
+        unsupported.replies.push_back(response(0x11, 0, &[2, 0]));
+        assert_eq!(save_actuation_with(&mut unsupported), Err(Error::Unsupported));
+        assert_eq!(unsupported.writes.len(), 2);
+
+        let mut io = Mock::default();
+        for function in [0, 0xa0, 0xa0] {
+            io.replies.push_back(response(0, 0, &[0x11]));
+            io.replies.push_back(response(0x11, function, &[2, 1]));
+        }
+        save_actuation_with(&mut io).unwrap();
+        assert_eq!(&io.writes[3][..5], &[0x10, 0xff, 0x11, 0xaa, 0]);
+        assert_eq!(&io.writes[5][..5], &[0x10, 0xff, 0x11, 0xaa, 1]);
+    }
+
+    #[test]
+    fn preview_uses_the_same_curve_as_upload() {
+        for input in [0, 16_384, 32_768, 49_152, 65_535] {
+            assert!((i32::from(preview_output(50, input)) - i32::from(input)).abs() <= 1);
+        }
+        assert!(preview_output(75, 16_384) > preview_output(50, 16_384));
+        assert!(preview_output(25, 16_384) < preview_output(50, 16_384));
     }
 }

@@ -260,6 +260,7 @@ fn context_section<S: SysfsIo>(app: &App<S>) -> (Section, Scope) {
             Ffb => "Force feedback",
             Steering => "Steering",
             Pedals => "Pedals",
+            Accessory => "RS Shifter & Handbrake",
             Leds => "LIGHTSYNC",
             Profiles => "Profiles / mode",
             Info => "Info / Testing",
