@@ -19,6 +19,7 @@
 //! than assumed to sit at a fixed index.
 
 use std::io::{self, Read, Write};
+#[cfg(unix)]
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -115,6 +116,7 @@ impl HidppIo for RealHidppIo {
     /// Poll the hidraw fd before reading. A timed-out scratch read on a
     /// cloned fd can consume the next request's reply later, which made
     /// subsequent RS Shifter requests fail in a cascade.
+    #[cfg(unix)]
     fn read_report(&mut self, timeout: Duration) -> io::Result<Vec<u8>> {
         let deadline = Instant::now() + timeout;
         loop {
@@ -142,6 +144,15 @@ impl HidppIo for RealHidppIo {
                 return Err(err);
             }
         }
+    }
+
+    /// This crate is also built for Windows, as a dependency of the
+    /// relay, where there is no hidraw node and no `poll`. Nothing opens a
+    /// `RealHidppIo` there; this only has to compile.
+    #[cfg(not(unix))]
+    fn read_report(&mut self, _timeout: Duration) -> io::Result<Vec<u8>> {
+        let mut buf = [0u8; 64];
+        self.file.read(&mut buf).map(|n| buf[..n].to_vec())
     }
 }
 
