@@ -25,10 +25,10 @@
     <ns0:path d="M64 244 h132 l14 66 a8 8 0 0 1 -8 10 H58 a8 8 0 0 1 -8 -10 z" fill="url(#body)" />
     <ns0:path d="M64 244 L50 310" stroke="#79828f" stroke-width="2" opacity="0.28" fill="none" />
     <ns0:path d="M53 300 H207" stroke="#12151a" stroke-width="2" opacity="0.75" />
-    <ns0:ellipse cx="130" cy="234" rx="17" ry="6" fill="#0e1013" />
-    <ns0:ellipse cx="130" cy="233" rx="17" ry="6" fill="#1b1f24" />
-    <ns0:circle cx="101" cy="233" r="3.4" fill="#0e1013" />
-    <ns0:circle cx="159" cy="233" r="3.4" fill="#0e1013" />
+    <ns0:ellipse cx="101" cy="233" rx="13" ry="6" fill="#0e1013" />
+    <ns0:ellipse cx="159" cy="233" rx="13" ry="6" fill="#0e1013" />
+    <ns0:ellipse cx="101" cy="233" rx="9" ry="4" fill="#1b1f24" />
+    <ns0:ellipse cx="159" cy="233" rx="9" ry="4" fill="#1b1f24" />
   </ns0:g>
   <ns0:g stroke="#8b939f" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round" opacity="0.85">
     <ns0:path d="M103 266 v10 M99 276 h8" />
