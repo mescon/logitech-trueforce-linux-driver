@@ -959,8 +959,24 @@ fn set_accessory_curve(app: &App, sensitivity: u8) {
 }
 
 fn apply_accessory_snapshot(app: &App, snap: &testio::Snapshot) {
+    let mode = snap.rs_mode.as_str();
+    // The preview follows the physical switch continuously. Keep the
+    // read-only mode row in the settings card in step with it too, including
+    // when the first Rows response arrives after the first live snapshot.
+    let rows = app.get_rows();
+    if let Some(index) = (0..rows.row_count()).find(|&i| {
+        rows.row_data(i).is_some_and(|row| row.attr == "rs_accessory_mode")
+    }) {
+        if let Some(mut row) = rows.row_data(index) {
+            if row.text_value != mode {
+                row.text_value = mode.into();
+                row.revision = row.revision.wrapping_add(1);
+                rows.set_row_data(index, row);
+            }
+        }
+    }
     app.set_accessory_connected(snap.handbrake_connected);
-    app.set_accessory_mode(snap.rs_mode.as_str().into());
+    app.set_accessory_mode(mode.into());
     app.set_accessory_shift_up(snap.seq_shift_up);
     app.set_accessory_shift_down(snap.seq_shift_down);
     app.set_accessory_digital_handbrake(snap.digital_handbrake);
