@@ -175,6 +175,15 @@ pub fn preview_output(sensitivity: u8, input: u16) -> u16 {
     (lo + (hi - lo) * fraction / 65535) as u16
 }
 
+fn sensitivity_hint(info: &[u8], last: u8) -> Result<u8, Error> {
+    // 0x80A4 fn1 returns the loaded point count at bytes 7..9. The
+    // standalone RS loses its custom curve when USB power is removed.
+    // After a reconnect, do not keep displaying a value the device has
+    // already reverted to its built-in linear response.
+    let count = info.get(7..9).ok_or_else(|| Error::Parse("short curve info reply".into()))?;
+    if count == [0, 0] { Ok(50) } else { Ok(last) }
+}
+
 fn put_sensitivity<T: HidppIo>(io: &mut T, sensitivity: u8) -> Result<(), Error> {
     if sensitivity == 50 {
         req(io, CURVE_FEATURE, 0x60, &[0])?;
@@ -218,10 +227,9 @@ pub fn read_with<T: HidppIo>(io: &mut T, attr: &str) -> Result<String, Error> {
         HANDBRAKE_ATTR => Ok(percent(band(io, 1, 0)?, HANDBRAKE_SCALE).to_string()),
         SENSITIVITY_ATTR => {
             let p = req(io, CURVE_FEATURE, 0x10, &[0])?;
-            if p.len() < 2 {
-                return Err(Error::Parse("short curve info reply".into()));
-            }
-            Ok(LAST_SENSITIVITY.load(Ordering::Relaxed).to_string())
+            let value = sensitivity_hint(&p, LAST_SENSITIVITY.load(Ordering::Relaxed))?;
+            LAST_SENSITIVITY.store(value, Ordering::Relaxed);
+            Ok(value.to_string())
         }
         _ => Err(Error::Invalid),
     }
@@ -412,5 +420,14 @@ mod tests {
         }
         assert!(preview_output(75, 16_384) > preview_output(50, 16_384));
         assert!(preview_output(25, 16_384) < preview_output(50, 16_384));
+    }
+
+    #[test]
+    fn no_loaded_points_reset_the_sensitivity_hint_after_reconnect() {
+        let mut info = [0u8; 16];
+        info[7..9].copy_from_slice(&64u16.to_be_bytes());
+        assert_eq!(sensitivity_hint(&info, 75).unwrap(), 75);
+        info[7..9].copy_from_slice(&0u16.to_be_bytes());
+        assert_eq!(sensitivity_hint(&info, 75).unwrap(), 50);
     }
 }
