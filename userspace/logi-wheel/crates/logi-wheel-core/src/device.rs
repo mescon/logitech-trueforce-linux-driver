@@ -668,7 +668,7 @@ impl<S: SysfsIo> Device<S> {
     pub fn available(&self, attr: &str) -> bool {
         if self.standalone_rs_controls(attr) {
             return if attr == standalone_rs::SAVE_ATTR {
-                standalone_rs::save_supported().unwrap_or(false)
+                false
             } else {
                 standalone_rs::find_node().is_some()
             };
@@ -819,7 +819,7 @@ impl<S: SysfsIo> Device<S> {
             if standalone_rs::find_node().is_none() {
                 return Ok(None);
             }
-            if attr == standalone_rs::SAVE_ATTR && !standalone_rs::save_supported()? {
+            if attr == standalone_rs::SAVE_ATTR {
                 return Ok(None);
             }
             return self.read(attr).map(Some);
