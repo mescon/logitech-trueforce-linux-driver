@@ -771,13 +771,13 @@ impl<S: SysfsIo> Device<S> {
 
     pub fn read(&self, attr: &str) -> Result<Value, Error> {
         let spec = Self::spec(attr).ok_or(Error::Invalid)?;
-        if self.standalone_rs_controls(attr) {
-            return spec.kind.parse(&standalone_rs::read(attr)?);
-        }
         // Action attributes are write-only triggers; reading the sysfs file
         // returns EACCES. Report the trigger value instead of a permission error.
         if spec.access == Access::Action {
             return Ok(Value::Trigger);
+        }
+        if self.standalone_rs_controls(attr) {
+            return spec.kind.parse(&standalone_rs::read(attr)?);
         }
         let raw = self.io.read(attr).map_err(|e| map_io_error(&e, attr))?;
         // wheel_mode / wheel_texture_route report words; map to the enum index.
@@ -1039,6 +1039,7 @@ mod tests {
         assert_eq!(d.read("wheel_led_apply").unwrap(), Value::Trigger);
         // even with the file entirely absent
         assert_eq!(d.read("wheel_calibrate_here").unwrap(), Value::Trigger);
+        assert_eq!(d.read("rs_save_actuation").unwrap(), Value::Trigger);
     }
 
     #[test]

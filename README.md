@@ -693,15 +693,17 @@ These controls use the shifter's own HID++ interface; they need
 `udev/70-logitech-trueforce.rules` installed for user-session access. The
 standalone shifter does not report its sensitivity slider value: Logi Wheel
 initially displays the assumed factory default 50, then tracks values set
-in this session. Setting 50 restores the built-in linear curve. The page
+in this session. Setting 50 restores the built-in linear curve. A custom
+curve resets when the RS USB cable is disconnected; the app returns its
+displayed value to 50 after it detects the empty curve store. The page
 also shows live USB input and a **predicted** analog response curve; the
 curve preview is calculated from the selected sensitivity, not an
 independent readback from the device. The Info / Testing page shows the
 accessory's physical mode and animated lever too. Move the lever to the
 appropriate mount hole before testing. The **Save actuation to device**
 action appears when the unit reports nonvolatile-save support. It saves the
-shift and digital-handbrake trigger points; the analog curve's persistence
-must be checked separately.
+shift and digital-handbrake trigger points. Both saved trigger points were
+verified after an unplug/replug cycle; the analog curve was not retained.
 
 ![logi-wheel-gui RS Shifter and Handbrake settings](docs/images/logi-wheel-accessory.png)
 
