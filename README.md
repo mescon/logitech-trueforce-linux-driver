@@ -691,8 +691,8 @@ On a G923, or any PC without one of those bases, plug the RS Shifter &
 Handbrake straight into the PC by USB. Both apps then show an **RS Shifter &
 Handbrake** page of its own, with or without a wheel connected (press
 **Refresh** if you plugged it in while the app was open). It has the same
-three settings, a live view of the lever, and **Save actuation to device**,
-which stores the shift and digital handbrake trigger points in the shifter.
+three settings and a live view of the lever. **Save actuation to device** is
+temporarily unavailable while its full persistence workflow is validated.
 Two limits come from the shifter itself. It does not store the analog
 handbrake curve, which returns to linear when the USB cable is unplugged.
 And it cannot report its sensitivity value, so the page starts at 50 and

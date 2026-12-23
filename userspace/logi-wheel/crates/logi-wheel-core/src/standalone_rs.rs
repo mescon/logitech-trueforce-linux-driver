@@ -11,8 +11,6 @@ use std::sync::Mutex;
 const BAND_FEATURE: u16 = 0x80b1;
 const MODE_FEATURE: u16 = 0x1b30;
 const CURVE_FEATURE: u16 = 0x80a4;
-const SHIFT_SCALE: i64 = 52_428;
-const HANDBRAKE_SCALE: i64 = 94_464;
 
 pub const MODE_ATTR: &str = "rs_accessory_mode";
 pub const SHIFT_ATTR: &str = "rs_shift_actuation";
@@ -88,14 +86,15 @@ fn req<T: HidppIo>(
     })
 }
 
-fn band<T: HidppIo>(io: &mut T, group: u8, direction: u8) -> Result<i32, Error> {
+// G HUB's standalone c278 configuration defines (entry, exit) percentages
+// (40, 0), (70, 100), (1, 100). Sensitivity interpolates from exit toward
+// entry. The wire fields are TWO unsigned big-endian u16 values, not s32 LE.
+fn band<T: HidppIo>(io: &mut T, group: u8, direction: u8) -> Result<(u16, u16), Error> {
     let p = req(io, BAND_FEATURE, 0x20, &[group, direction])?;
-    let bytes: [u8; 4] = p
-        .get(2..6)
-        .ok_or_else(|| Error::Parse("short band reply".into()))?
-        .try_into()
-        .map_err(|_| Error::Parse("short band reply".into()))?;
-    Ok(i32::from_le_bytes(bytes))
+    if p.len() < 6 || p[..2] != [group, direction] {
+        return Err(Error::Parse("invalid band reply".into()));
+    }
+    Ok((u16::from_be_bytes([p[2], p[3]]), u16::from_be_bytes([p[4], p[5]])))
 }
 
 /// BANDED_AXIS fn0 reports [group_count][save_to_NVM_supported]. G HUB
@@ -105,27 +104,28 @@ pub fn save_supported_with<T: HidppIo>(io: &mut T) -> Result<bool, Error> {
     Ok(info.get(1).is_some_and(|flag| flag & 1 != 0))
 }
 
-/// G HUB's Feature80B1BandedAxis::saveToNVS issues function 10 with a
-/// one-byte group index; its matching reloadFromNVS issues function 11.
-/// Save both actuation groups, leaving the analog response curve untouched.
-pub fn save_actuation_with<T: HidppIo>(io: &mut T) -> Result<(), Error> {
-    if !save_supported_with(io)? {
-        return Err(Error::Unsupported);
-    }
-    req(io, BAND_FEATURE, 0xa0, &[0])?;
-    req(io, BAND_FEATURE, 0xa0, &[1])?;
-    Ok(())
-}
-
-fn put_band<T: HidppIo>(io: &mut T, group: u8, direction: u8, value: i32) -> Result<(), Error> {
+fn put_band<T: HidppIo>(io: &mut T, group: u8, direction: u8, entry: u16, exit: u16) -> Result<(), Error> {
     let mut params = vec![group, direction];
-    params.extend_from_slice(&value.to_le_bytes());
+    params.extend_from_slice(&entry.to_be_bytes());
+    params.extend_from_slice(&exit.to_be_bytes());
     req(io, BAND_FEATURE, 0x30, &params)?;
+    // setBandParameters does not enable a band. In particular, saving a
+    // disabled band persists that state and leaves buttons silent on boot.
+    req(io, BAND_FEATURE, 0x50, &[group, direction, 1])?;
+    let status = req(io, BAND_FEATURE, 0x40, &[group, direction])?;
+    if status.len() < 3 || status[..2] != [group, direction] || status[2] & 2 == 0 {
+        return Err(Error::Io("RS actuation band did not enable".into()));
+    }
     Ok(())
 }
 
-fn percent(value: i32, scale: i64) -> u8 {
-    ((i64::from(value).abs() * 100 + scale / 2) / scale).clamp(0, 100) as u8
+fn threshold(hundredths: u32) -> u16 {
+    ((hundredths * 65_535 + 5_000) / 10_000) as u16
+}
+
+fn band_percent(entry: u16, exit: u16, span_percent: u32) -> u8 {
+    let span = span_percent * 65_535;
+    ((u32::from(entry.abs_diff(exit)) * 10_000 + span / 2) / span).min(100) as u8
 }
 
 /// The exact 64-point curve uploaded for the slider value. The GUI uses it
@@ -223,8 +223,14 @@ pub fn read_with<T: HidppIo>(io: &mut T, attr: &str) -> Result<String, Error> {
                 _ => Err(Error::Unsupported),
             }
         }
-        SHIFT_ATTR => Ok(percent(band(io, 0, 1)?, SHIFT_SCALE).to_string()),
-        HANDBRAKE_ATTR => Ok(percent(band(io, 1, 0)?, HANDBRAKE_SCALE).to_string()),
+        SHIFT_ATTR => {
+            let (entry, exit) = band(io, 0, 1)?;
+            Ok(band_percent(entry, exit, 30).to_string())
+        }
+        HANDBRAKE_ATTR => {
+            let (entry, exit) = band(io, 1, 0)?;
+            Ok(band_percent(entry, exit, 99).to_string())
+        }
         SENSITIVITY_ATTR => {
             let p = req(io, CURVE_FEATURE, 0x10, &[0])?;
             let value = sensitivity_hint(&p, LAST_SENSITIVITY.load(Ordering::Relaxed))?;
@@ -241,13 +247,11 @@ pub fn write_with<T: HidppIo>(io: &mut T, attr: &str, pct: u8) -> Result<(), Err
     }
     match attr {
         SHIFT_ATTR => {
-            let value = (i64::from(pct) * SHIFT_SCALE / 100) as i32;
-            put_band(io, 0, 0, value)?;
-            put_band(io, 0, 1, -value)
+            put_band(io, 0, 0, threshold(40 * u32::from(pct)), 0)?;
+            put_band(io, 0, 1, threshold(10_000 - 30 * u32::from(pct)), u16::MAX)
         }
         HANDBRAKE_ATTR => {
-            let value = -(i64::from(pct) * HANDBRAKE_SCALE / 100) as i32;
-            put_band(io, 1, 0, value)
+            put_band(io, 1, 0, threshold(10_000 - 99 * u32::from(pct)), u16::MAX)
         }
         SENSITIVITY_ATTR => {
             put_sensitivity(io, pct)?;
@@ -280,10 +284,10 @@ pub fn save_supported() -> Result<bool, Error> {
 }
 
 pub fn save_actuation() -> Result<(), Error> {
-    // A saved actuation pair survived USB reconnect, but after a full reboot
-    // this unit stopped emitting every sequential/digital button event. G HUB
-    // restored input on the next Windows boot. Keep the protocol helper for
-    // investigation, but do not expose an unverified persistent write.
+    // The original save path persisted disabled bands. A replacement must
+    // verify enabled status and await each asynchronous save-complete event;
+    // an ACK alone is not completion. Keep the UI action disabled until
+    // that full workflow has cold-boot coverage.
     Err(Error::Unsupported)
 }
 
@@ -327,9 +331,8 @@ mod tests {
         io.replies.push_back(response(0x0b, 0x20, &[2]));
         assert_eq!(read_with(&mut io, MODE_ATTR).unwrap(), "digital-handbrake");
         io.replies.push_back(response(0, 0, &[0x11]));
-        let mut band_reply = vec![0, 1];
-        band_reply.extend_from_slice(&(-26_214i32).to_le_bytes());
-        io.replies.push_back(response(0x11, 0x20, &band_reply));
+        // Actual G HUB 50% setting: entry 55705, exit 65535, both BE16.
+        io.replies.push_back(response(0x11, 0x20, &[0, 1, 0xd9, 0x99, 0xff, 0xff]));
         assert_eq!(read_with(&mut io, SHIFT_ATTR).unwrap(), "50");
         assert_eq!(io.writes[0], vec![0x10, 0xff, 0, 0x0a, 0x1b, 0x30, 0]);
         assert_eq!(io.writes[2], vec![0x10, 0xff, 0, 0x0a, 0x80, 0xb1, 0]);
@@ -346,22 +349,48 @@ mod tests {
     #[test]
     fn shift_write_uses_long_reports_and_both_directions() {
         let mut io = Mock::default();
-        for _ in 0..2 {
-            io.replies.push_back(response(0, 0, &[0x11]));
-            io.replies.push_back(response(0x11, 0x30, &[]));
+        for direction in 0..2 {
+            for function in [0x30, 0x50, 0x40] {
+                io.replies.push_back(response(0, 0, &[0x11]));
+                io.replies.push_back(response(0x11, function, &[0, direction, 2]));
+            }
         }
         write_with(&mut io, SHIFT_ATTR, 50).unwrap();
-        assert_eq!(io.writes[1][..6], [0x11, 0xff, 0x11, 0x3a, 0, 0]);
-        assert_eq!(
-            i32::from_le_bytes(io.writes[1][6..10].try_into().unwrap()),
-            26_214
-        );
-        assert_eq!(io.writes[3][..6], [0x11, 0xff, 0x11, 0x3a, 0, 1]);
-        assert_eq!(
-            i32::from_le_bytes(io.writes[3][6..10].try_into().unwrap()),
-            -26_214
-        );
+        assert_eq!(io.writes[1][..10], [0x11, 0xff, 0x11, 0x3a, 0, 0, 0x33, 0x33, 0, 0]);
+        assert_eq!(io.writes[7][..10], [0x11, 0xff, 0x11, 0x3a, 0, 1, 0xd9, 0x99, 0xff, 0xff]);
+        assert_eq!(io.writes[3], [0x10, 0xff, 0x11, 0x5a, 0, 0, 1]);
+        assert_eq!(io.writes[9], [0x10, 0xff, 0x11, 0x5a, 0, 1, 1]);
+        assert_eq!(io.writes.len(), 12);
         assert_eq!(write_with(&mut io, SHIFT_ATTR, 0), Err(Error::OutOfRange));
+        assert_eq!(write_with(&mut io, SHIFT_ATTR, 101), Err(Error::OutOfRange));
+    }
+
+    #[test]
+    fn digital_handbrake_matches_ghub_and_checks_enable_readback() {
+        let mut io = Mock::default();
+        for function in [0x30, 0x50, 0x40] {
+            io.replies.push_back(response(0, 0, &[0x11]));
+            io.replies.push_back(response(0x11, function, &[1, 0, 2]));
+        }
+        write_with(&mut io, HANDBRAKE_ATTR, 50).unwrap();
+        assert_eq!(io.writes[1][..10], [0x11, 0xff, 0x11, 0x3a, 1, 0, 0x81, 0x47, 0xff, 0xff]);
+        assert_eq!(io.writes[3], [0x10, 0xff, 0x11, 0x5a, 1, 0, 1]);
+        for function in [0x30, 0x50, 0x40] {
+            io.replies.push_back(response(0, 0, &[0x11]));
+            io.replies.push_back(response(0x11, function, &[1, 0, 0]));
+        }
+        assert!(matches!(write_with(&mut io, HANDBRAKE_ATTR, 50), Err(Error::Io(_))));
+    }
+
+    #[test]
+    fn actuation_round_trips_without_the_old_69_percent_wrap() {
+        for pct in 1..=100u32 {
+            assert_eq!(band_percent(threshold(40 * pct), 0, 40), pct as u8);
+            assert_eq!(band_percent(threshold(10_000 - 30 * pct), u16::MAX, 30), pct as u8);
+            assert_eq!(band_percent(threshold(10_000 - 99 * pct), u16::MAX, 99), pct as u8);
+        }
+        assert_eq!(threshold(10_000 - 99 * 75), 16_875);
+        assert_eq!(threshold(10_000 - 99 * 100), 655);
     }
 
     #[test]
@@ -397,21 +426,8 @@ mod tests {
     }
 
     #[test]
-    fn save_actuation_requires_nvm_capability_and_saves_both_groups() {
-        let mut unsupported = Mock::default();
-        unsupported.replies.push_back(response(0, 0, &[0x11]));
-        unsupported.replies.push_back(response(0x11, 0, &[2, 0]));
-        assert_eq!(save_actuation_with(&mut unsupported), Err(Error::Unsupported));
-        assert_eq!(unsupported.writes.len(), 2);
-
-        let mut io = Mock::default();
-        for function in [0, 0xa0, 0xa0] {
-            io.replies.push_back(response(0, 0, &[0x11]));
-            io.replies.push_back(response(0x11, function, &[2, 1]));
-        }
-        save_actuation_with(&mut io).unwrap();
-        assert_eq!(&io.writes[3][..5], &[0x10, 0xff, 0x11, 0xaa, 0]);
-        assert_eq!(&io.writes[5][..5], &[0x10, 0xff, 0x11, 0xaa, 1]);
+    fn persistent_action_stays_disabled_until_full_workflow_is_validated() {
+        assert_eq!(save_actuation(), Err(Error::Unsupported));
     }
 
     #[test]

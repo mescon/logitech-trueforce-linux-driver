@@ -1050,7 +1050,9 @@ mod tests {
         assert_eq!(d.read("wheel_led_apply").unwrap(), Value::Trigger);
         // even with the file entirely absent
         assert_eq!(d.read("wheel_calibrate_here").unwrap(), Value::Trigger);
-        assert_eq!(d.read("rs_save_actuation").unwrap(), Value::Trigger);
+        // Persistent RS saving is deliberately absent from the registry.
+        assert!(!d.available("rs_save_actuation"));
+        assert_eq!(d.read("rs_save_actuation"), Err(Error::Invalid));
     }
 
     #[test]

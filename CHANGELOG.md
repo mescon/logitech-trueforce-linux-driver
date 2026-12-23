@@ -7,16 +7,22 @@ the contract is "it works on RS50 and G Pro as listed here".
 
 ## Unreleased
 
+**Fix standalone RS actuation configuration and disabled digital bands.**
+Use G HUB's entry/exit BE16 format and standalone sensitivity ranges, then
+explicitly enable and verify each edited band. The former LE32 encoding
+misinterpreted the settings; saving disabled bands left digital input silent
+on reboot. Remove the unused ACK-only save helper. The UI save action stays
+disabled pending validation of the full save workflow.
+
 **The RS Shifter & Handbrake can be set up when it is plugged straight into
 the PC.** That is how it is used with a G923, which has no accessory port.
 Until now its three settings were only reachable through an RS50 or G PRO
 base. Both apps gain an **RS Shifter & Handbrake** page that appears while
 the shifter is connected by its own USB cable, with or without a wheel: the
 switch position, shift sensitivity, digital handbrake actuation and analog
-handbrake sensitivity, plus a live view of the lever. **Save actuation to
-device** stores the two trigger points in the shifter so they survive an
-unplug. The analog curve is not stored by the shifter and returns to linear
-when it loses power, and the shifter cannot report its sensitivity value,
+handbrake sensitivity, plus a live view of the lever. The analog curve is not
+stored by the shifter and returns to linear when it loses power, and the
+shifter cannot report its sensitivity value,
 so the page starts at 50 and follows what you set. The Info / Testing page
 now draws the lever and its mode for either connection. In `logi-wheel`
 the number keys after 4 move up by one (LIGHTSYNC is 6, Profiles 7, Setup
