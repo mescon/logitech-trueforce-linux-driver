@@ -179,7 +179,9 @@ fn long_request(device_index: u8, feature_index: u8, function: u8, params: &[u8]
 /// reply this wheel always answers with in practice; either way the
 /// params start at offset 4). `None` on any I/O failure, a timeout, or a
 /// reply that does not echo this request's device/feature/function (a
-/// stale or unrelated report caught on the wire).
+/// stale or unsolicited report caught on the wire). Such reports can arrive
+/// just after a command's acknowledgement, so keep reading until the
+/// matching reply arrives or the request deadline expires.
 pub(crate) fn request<T: HidppIo>(
     io: &mut T,
     device_index: u8,
@@ -199,15 +201,21 @@ pub(crate) fn request<T: HidppIo>(
         &short
     };
     io.write_report(report).ok()?;
-    let resp = io.read_report(REPORT_TIMEOUT).ok()?;
-    if resp.len() < 4
-        || resp[1] != device_index
-        || resp[2] != feature_index
-        || resp[3] != (function | SW_ID)
-    {
-        return None;
+    let deadline = Instant::now() + REPORT_TIMEOUT;
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return None;
+        }
+        let resp = io.read_report(remaining).ok()?;
+        if resp.len() >= 4
+            && resp[1] == device_index
+            && resp[2] == feature_index
+            && resp[3] == (function | SW_ID)
+        {
+            return Some(resp[4..].to_vec());
+        }
     }
-    Some(resp[4..].to_vec())
 }
 
 /// `Root.getFeature(feature_id)`: the feature's index on this device, or
@@ -786,6 +794,15 @@ mod tests {
         r.extend_from_slice(params);
         r.resize(20, 0);
         r
+    }
+
+    #[test]
+    fn request_skips_unsolicited_report_before_matching_reply() {
+        let mut io = MockIo::default();
+        io.push(long_reply(0xff, 0x11, 0x10, &[]));
+        io.push(long_reply(0xff, 0, 0x0a, &[0x11]));
+        assert_eq!(request(&mut io, 0xff, 0, 0, &[0x80, 0xb1]).unwrap()[0], 0x11);
+        assert_eq!(io.sent.len(), 1);
     }
 
     #[test]
