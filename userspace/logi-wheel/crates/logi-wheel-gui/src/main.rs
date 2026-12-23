@@ -968,8 +968,9 @@ fn apply_accessory_snapshot(app: &App, snap: &testio::Snapshot) {
         rows.row_data(i).is_some_and(|row| row.attr == "rs_accessory_mode")
     }) {
         if let Some(mut row) = rows.row_data(index) {
-            if row.text_value != mode {
+            if row.text_value != mode || row.display != mode {
                 row.text_value = mode.into();
+                row.display = mode.into();
                 row.revision = row.revision.wrapping_add(1);
                 rows.set_row_data(index, row);
             }
