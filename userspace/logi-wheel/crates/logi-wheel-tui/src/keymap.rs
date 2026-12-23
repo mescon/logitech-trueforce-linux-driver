@@ -253,7 +253,7 @@ fn context_section<S: SysfsIo>(app: &App<S>) -> (Section, Scope) {
         keys.push(b("a", "sensitivity/curve for the row's axis"));
     }
     keys.push(b("r", "refresh"));
-    let title = if app.no_wheel {
+    let title = if app.no_wheel && app.category() != Accessory {
         "Settings (no wheel)"
     } else {
         match app.category() {
