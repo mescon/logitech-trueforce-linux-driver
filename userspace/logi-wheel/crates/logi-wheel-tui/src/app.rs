@@ -684,7 +684,7 @@ impl<S: SysfsIo> App<S> {
         }
         // Without a wheel there is nothing to read: every device category
         // (Info included) shows its empty state instead of rows.
-        if self.no_wheel {
+        if self.no_wheel && self.category() != Category::Accessory {
             self.rows.clear();
             self.row_idx = 0;
             return;
@@ -782,8 +782,12 @@ impl<S: SysfsIo> App<S> {
     /// connected G923 only ever shows its own four classic settings rather
     /// than every DD wheel row marked unavailable.
     fn registry_rows(&self, cat: Category) -> Vec<Row> {
-        self.device
-            .settings()
+        let settings = if cat == Category::Accessory {
+            logi_wheel_core::ACCESSORY_REGISTRY
+        } else {
+            self.device.settings()
+        };
+        settings
             .iter()
             .filter(|s| s.category == cat)
             .map(|s| Row {
@@ -3415,24 +3419,27 @@ mod tests {
         assert!(a.category_applicable(Category::Ffb));
         assert!(a.category_applicable(Category::Steering));
         assert!(a.category_applicable(Category::Pedals));
+        assert!(a.category_applicable(Category::Accessory));
         assert!(a.category_applicable(Category::Info));
 
-        // Digit 5 (LIGHTSYNC) is inert: nothing there to jump to. Digit 6
+        // Digit 6 (LIGHTSYNC) is inert: nothing there to jump to. Digit 7
         // (Profiles) works: the computer-side store still has content, even
         // with no onboard slots. (Category order is Info, Ffb, Steering,
-        // Pedals, Leds, Profiles: digits 1-6.)
+        // Pedals, Accessory, Leds, Profiles: digits 1-7.)
         let mut a = g923_app();
         a.focus = Focus::Sidebar;
         let before = a.category();
-        a.on_key(KeyCode::Char('5'));
+        a.on_key(KeyCode::Char('6'));
         assert_eq!(a.category(), before, "no LIGHTSYNC content to jump to");
         assert_eq!(a.focus, Focus::Sidebar, "an inert digit does not steal focus");
-        a.on_key(KeyCode::Char('6'));
+        a.on_key(KeyCode::Char('7'));
         assert_eq!(a.category(), Category::Profiles, "Profiles has content to jump to");
         assert_eq!(a.focus, Focus::Content, "a jump lands ready to work");
 
-        // Up/Down (move_cat) skips Leds but still stops at Profiles.
+        // Up/Down (move_cat) visits Accessory, skips Leds, then Profiles.
         a.cat_idx = Category::ALL.iter().position(|c| *c == Category::Pedals).unwrap();
+        a.move_cat(1);
+        assert_eq!(a.category(), Category::Accessory);
         a.move_cat(1);
         assert_eq!(a.category(), Category::Profiles, "skips Leds going forward, to Profiles");
         a.move_cat(1);
@@ -3440,7 +3447,9 @@ mod tests {
         a.move_cat(-1);
         assert_eq!(a.category(), Category::Profiles);
         a.move_cat(-1);
-        assert_eq!(a.category(), Category::Pedals, "skips Leds going backward too");
+        assert_eq!(a.category(), Category::Accessory, "skips Leds going backward too");
+        a.move_cat(-1);
+        assert_eq!(a.category(), Category::Pedals);
     }
 
     #[test]
@@ -3448,10 +3457,10 @@ mod tests {
         use crossterm::event::KeyCode;
         let mut a = g923_app();
         a.focus = Focus::Sidebar;
-        // Digit-jump through every category (1..=6) plus Setup (7): none of
+        // Digit-jump through every category (1..=7) plus Setup (8): none of
         // these may panic for a wheel whose registry has no Leds/Info rows
         // at all (Profiles always has the computer-side store).
-        for d in '1'..='7' {
+        for d in '1'..='8' {
             a.on_key(KeyCode::Char(d));
         }
     }
@@ -3460,16 +3469,16 @@ mod tests {
 
     #[test]
     fn digit_jumps_land_on_the_view_with_content_focus() {
-        // Category order is Info, Ffb, Steering, Pedals, Leds, Profiles:
-        // digit 1 is Info, 5 is LIGHTSYNC, 7 is Setup.
+        // Category order is Info, Ffb, Steering, Pedals, Accessory, Leds,
+        // Profiles: digit 1 is Info, 6 is LIGHTSYNC, 8 is Setup.
         use crossterm::event::KeyCode;
         let mut a = app();
         a.focus = Focus::Sidebar;
-        a.on_key(KeyCode::Char('5'));
-        assert_eq!(a.category(), Category::Leds, "5 is the LIGHTSYNC entry");
+        a.on_key(KeyCode::Char('6'));
+        assert_eq!(a.category(), Category::Leds, "6 is the LIGHTSYNC entry");
         assert_eq!(a.focus, Focus::Content, "a jump lands ready to work");
-        a.on_key(KeyCode::Char('7'));
-        assert!(a.is_setup(), "7 is the Setup entry");
+        a.on_key(KeyCode::Char('8'));
+        assert!(a.is_setup(), "8 is the Setup entry");
         a.on_key(KeyCode::Char('1'));
         assert_eq!(a.category(), Category::Info, "1 is the Info entry");
         // Out-of-range digits do nothing (but never fall through).
@@ -5779,10 +5788,14 @@ mod tests {
     #[test]
     fn no_wheel_starts_into_the_shell_with_empty_categories() {
         let mut a = no_wheel_app();
-        // Every device category shows the empty state (no rows), Setup
-        // stays a full page.
+        // The standalone accessory category remains independent of wheel
+        // discovery; other device categories show their empty state.
         for _ in 0..Category::ALL.len() + 1 {
-            assert!(a.rows.is_empty(), "no rows in the no-wheel state (cat {})", a.cat_idx);
+            if !a.is_setup() && a.category() == Category::Accessory {
+                assert_eq!(a.rows.len(), logi_wheel_core::ACCESSORY_REGISTRY.len());
+            } else {
+                assert!(a.rows.is_empty(), "no rows in the no-wheel state (cat {})", a.cat_idx);
+            }
             a.move_cat(1);
         }
     }

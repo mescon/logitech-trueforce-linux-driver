@@ -7,7 +7,7 @@
 
 use logi_wheel_core::curve::{Curve, FULL};
 use logi_wheel_core::response_view::{self, ResponseRole};
-use logi_wheel_core::{lightsync, oled, Access, Category, Color, Error, Kind, Value, WheelModel, REGISTRY, CLASSIC_REGISTRY};
+use logi_wheel_core::{lightsync, oled, Access, Category, Color, Error, Kind, Value, WheelModel, ACCESSORY_REGISTRY, REGISTRY, CLASSIC_REGISTRY};
 
 use logi_wheel_core::games::{self, SetupAction};
 use logi_wheel_core::helpers;
@@ -123,7 +123,7 @@ pub fn merge_info_firmware(current: &str, candidate: &str) -> String {
 }
 
 fn is_read_only(attr: &str) -> bool {
-    REGISTRY.iter().chain(CLASSIC_REGISTRY.iter()).any(|s| s.attr == attr && s.access == Access::ReadOnly)
+    REGISTRY.iter().chain(CLASSIC_REGISTRY.iter()).chain(ACCESSORY_REGISTRY.iter()).any(|s| s.attr == attr && s.access == Access::ReadOnly)
 }
 
 /// The uppercase group title a setting's row is bucketed under in the
@@ -178,7 +178,7 @@ pub fn attr_group(attr: &str) -> &'static str {
         "range" => "ROTATION",
         "gain" | "autocenter" => "STRENGTH",
         "combine_pedals" => "GENERAL",
-        "rs_accessory_mode" | "rs_shift_actuation" | "rs_handbrake_actuation" | "rs_handbrake_sensitivity" => "RS SHIFTER & HANDBRAKE",
+        "rs_accessory_mode" | "rs_shift_actuation" | "rs_handbrake_actuation" | "rs_handbrake_sensitivity" | "rs_save_actuation" => "RS SHIFTER & HANDBRAKE",
         _ => "",
     }
 }

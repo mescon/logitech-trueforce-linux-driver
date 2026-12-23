@@ -7,6 +7,7 @@ import { OledEditor, OledField, OledPreset, OledRow } from "oled_editor.slint";
 import { SlotTextEditor, SlotNameRow } from "slot_text.slint";
 import { Setup, SetupGame, SetupEffect, AddableGame } from "setup.slint";
 import { InfoPage, TestButton, TestAxis, TestCallout, TestPlanRow } from "info_page.slint";
+import { AccessoryPreview } from "accessory_page.slint";
 import { ComputerProfiles } from "computer_profiles.slint";
 import { OnboardSlotEditor } from "onboard_editor.slint";
 import { LedPreview } from "led_preview.slint";
@@ -185,6 +186,16 @@ export component App inherits Window {
     // rows; the live values below are pushed by the evdev reader thread
     // `main.rs` runs while this page is open (throttled to ~30 Hz).
     in property <int> info-index: -1;
+    in property <int> accessory-index: -1;
+    in property <bool> accessory-connected: false;
+    in property <string> accessory-mode: "";
+    in property <bool> accessory-shift-up: false;
+    in property <bool> accessory-shift-down: false;
+    in property <bool> accessory-digital-handbrake: false;
+    in property <int> accessory-handbrake-value: 0;
+    in property <int> accessory-sensitivity: 50;
+    in property <int> accessory-predicted-output: 0;
+    in property <string> accessory-curve-path: "";
     // Which wheel was detected, human-readable (e.g. "Logitech G923 Racing
     // Wheel for PlayStation 4 and PC"), or "" while no wheel is bound - the
     // Wheel row shows a "No wheel detected" state for that itself. Pushed
@@ -521,14 +532,14 @@ export component App inherits Window {
                 // all, so this control would only ever attempt a write
                 // sysfs does not expose (see `toggle-mode`'s Rust handler,
                 // which also no-ops rather than trusting this alone).
-                if !root.classic-wheel: Button {
+                if !root.classic-wheel && root.selected-category != root.accessory-index: Button {
                     text: root.mode-onboard ? "Mode: onboard" : "Mode: desktop";
                     enabled: !root.no-wheel;
                     clicked => { root.toggle-mode(); }
                 }
                 Button {
                     text: "Refresh";
-                    enabled: !root.no-wheel;
+                    enabled: !root.no-wheel || root.selected-category == root.accessory-index;
                     clicked => { root.refresh(); }
                 }
             }
@@ -543,7 +554,7 @@ export component App inherits Window {
         // No-wheel banner: under the header, leading with the first thing
         // actually wrong and the command that fixes it. The rest of the
         // shell stays usable.
-        if root.no-wheel: Rectangle {
+        if root.no-wheel && root.selected-category != root.accessory-index: Rectangle {
             background: Theme.panel-background;
             // Bound to the content, because a Rectangle does not grow to fit
             // a child layout. Without this, expanding the checks list drew it
@@ -846,7 +857,7 @@ export component App inherits Window {
                 // Without a wheel a device category shows a short empty
                 // state instead of its rows (the worker has nothing to
                 // read); Setup and the Info monitor above stay functional.
-                if root.selected-category != root.setup-index && root.selected-category != root.info-index && root.no-wheel: VerticalLayout {
+                if root.selected-category != root.setup-index && root.selected-category != root.info-index && root.selected-category != root.accessory-index && root.no-wheel: VerticalLayout {
                     vertical-stretch: 1;
                     alignment: start;
                     spacing: 6px;
@@ -860,6 +871,32 @@ export component App inherits Window {
                         text: "These settings become available when a compatible wheel is found. Connect the wheel and press Retry in the banner above. Setup and the Info page's input monitor work without a wheel.";
                         color: Theme.muted-text-color;
                         wrap: word-wrap;
+                    }
+                }
+
+                if root.selected-category == root.accessory-index: VerticalLayout {
+                    vertical-stretch: 1;
+                    spacing: Theme.gutter;
+                    AccessoryPreview {
+                        connected: root.accessory-connected;
+                        mode: root.accessory-mode;
+                        shift-up: root.accessory-shift-up;
+                        shift-down: root.accessory-shift-down;
+                        digital-handbrake: root.accessory-digital-handbrake;
+                        handbrake-value: root.accessory-handbrake-value;
+                        sensitivity: root.accessory-sensitivity;
+                        predicted-output: root.accessory-predicted-output;
+                        curve-path: root.accessory-curve-path;
+                    }
+                    SettingsList {
+                        vertical-stretch: 1;
+                        rows: root.rows;
+                        groups: root.row-groups;
+                        edit-slider(attr, v) => { root.edit-slider(attr, v); }
+                        edit-choice(attr, v) => { root.edit-choice(attr, v); }
+                        edit-switch(attr, v) => { root.edit-switch(attr, v); }
+                        edit-text(attr, v) => { root.edit-text(attr, v); }
+                        trigger(attr) => { root.trigger(attr); }
                     }
                 }
 
@@ -971,7 +1008,7 @@ export component App inherits Window {
                     exit(restore) => { root.onboard-exit(restore); }
                 }
 
-                if root.selected-category != root.setup-index && root.selected-category != root.info-index && root.selected-category != root.leds-index && !root.no-wheel && !root.show-computer-profiles && !root.onboard-flow-open: SettingsList {
+                if root.selected-category != root.setup-index && root.selected-category != root.info-index && root.selected-category != root.accessory-index && root.selected-category != root.leds-index && !root.no-wheel && !root.show-computer-profiles && !root.onboard-flow-open: SettingsList {
                     // Claim all the vertical space left under the category
                     // title so the list (and its background/scrollbar) reaches
                     // the bottom of the window. Without this the ListView only

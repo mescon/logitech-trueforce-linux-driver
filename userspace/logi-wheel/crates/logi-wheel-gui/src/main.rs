@@ -454,6 +454,7 @@ fn rebuild_sidebar(app: &App, visible: &[Category]) {
     // selecting it starts the evdev reader, leaving it stops it. Always
     // present (every model has Info content), so this is never -1.
     app.set_info_index(bridge::index_of(visible, Category::Info));
+    app.set_accessory_index(bridge::index_of(visible, Category::Accessory));
     // The Profiles category is always present, for every model: it swaps in
     // the computer-side profile store (see `show-computer-profiles`), which
     // works for a wheel with no onboard slots at all, e.g. a G923, same as
@@ -940,6 +941,61 @@ fn apply_test_snapshot(app: &App, snap: &testio::Snapshot, model: WheelModel, wh
     app.set_test_adapter_connected(snap.adapter_connected);
 }
 
+fn set_accessory_curve(app: &App, sensitivity: u8) {
+    let curve = logi_wheel_core::standalone_rs::sensitivity_curve(sensitivity);
+    let mut path = String::new();
+    for (i, y) in curve.iter().enumerate() {
+        let x = i as f64 / 63.0;
+        let y = 1.0 - f64::from(*y) / 65535.0;
+        use std::fmt::Write;
+        let _ = write!(path, "{} {x:.5} {y:.5} ", if i == 0 { "M" } else { "L" });
+    }
+    app.set_accessory_curve_path(path.into());
+    app.set_accessory_sensitivity(i32::from(sensitivity));
+    let raw = app.get_accessory_handbrake_value().clamp(0, 65535) as u16;
+    app.set_accessory_predicted_output(i32::from(
+        logi_wheel_core::standalone_rs::preview_output(sensitivity, raw),
+    ));
+}
+
+fn apply_accessory_snapshot(app: &App, snap: &testio::Snapshot) {
+    app.set_accessory_connected(snap.handbrake_connected);
+    app.set_accessory_mode(snap.rs_mode.as_str().into());
+    app.set_accessory_shift_up(snap.seq_shift_up);
+    app.set_accessory_shift_down(snap.seq_shift_down);
+    app.set_accessory_digital_handbrake(snap.digital_handbrake);
+    let raw = snap.axes[3].clamp(0, 65535);
+    app.set_accessory_handbrake_value(raw);
+    let sensitivity = app.get_accessory_sensitivity().clamp(1, 100) as u8;
+    app.set_accessory_predicted_output(i32::from(
+        logi_wheel_core::standalone_rs::preview_output(sensitivity, raw as u16),
+    ));
+}
+
+fn stop_accessory_monitor(reader_cell: &Arc<Mutex<Option<testio::AccessoryReader>>>) {
+    if let Some(reader) = reader_cell.lock().unwrap().take() {
+        reader.stop();
+    }
+}
+
+fn start_accessory_monitor(
+    app_weak: slint::Weak<App>,
+    reader_cell: Arc<Mutex<Option<testio::AccessoryReader>>>,
+) {
+    stop_accessory_monitor(&reader_cell);
+    let reader = testio::AccessoryReader::start(move |snapshot| {
+        let app_weak = app_weak.clone();
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(app) = app_weak.upgrade() {
+                if app.get_selected_category() == app.get_accessory_index() {
+                    apply_accessory_snapshot(&app, &snapshot);
+                }
+            }
+        });
+    });
+    *reader_cell.lock().unwrap() = Some(reader);
+}
+
 /// Stop (and join) the Test page's reader thread, if one is running.
 /// Cheap when none is: just a mutex lock. Called when navigating off the
 /// Test page, before every re-discovery, and at app exit.
@@ -1402,6 +1458,7 @@ fn main() -> Result<(), slint::PlatformError> {
     // mutate this same `VecModel`'s contents for the rest of the app's
     // life (see `load_rows`'s doc comment for why that matters).
     app.set_rows(slint::ModelRc::new(slint::VecModel::<SettingRow>::default()));
+    set_accessory_curve(&app, 50);
 
     // UI-side state the worker's responses need to be checked against, or
     // the mode toggle needs to compute its target: which category is on
@@ -1437,6 +1494,7 @@ fn main() -> Result<(), slint::PlatformError> {
     // worker's response handler restarts the monitor when the active wheel
     // changes.
     let test_reader: Arc<Mutex<Option<testio::Reader>>> = Arc::new(Mutex::new(None));
+    let accessory_reader: Arc<Mutex<Option<testio::AccessoryReader>>> = Arc::new(Mutex::new(None));
     let test_device: Arc<Mutex<Option<evtest::WheelInput>>> = Arc::new(Mutex::new(None));
     let test_usb: Arc<Mutex<Option<std::path::PathBuf>>> = Arc::new(Mutex::new(None));
     let test_model: Arc<Mutex<WheelModel>> = Arc::new(Mutex::new(WheelModel::default()));
@@ -1565,6 +1623,14 @@ fn main() -> Result<(), slint::PlatformError> {
                         if category != get(&current_category) {
                             return;
                         }
+                        if category == Category::Accessory {
+                            if let Some(sensitivity) = rows.iter().find(|r| r.attr == "rs_handbrake_sensitivity")
+                                .and_then(|r| r.value.as_ref())
+                                .and_then(|v| match v { Value::Int(n) => u8::try_from(*n).ok(), _ => None })
+                            {
+                                set_accessory_curve(&app, sensitivity);
+                            }
+                        }
                         {
                             let mut kv = known_values.lock().unwrap();
                             for row in &rows {
@@ -1638,6 +1704,13 @@ fn main() -> Result<(), slint::PlatformError> {
                         // should not touch what is on screen now.
                         if category != get(&current_category) {
                             return;
+                        }
+                        if category == Category::Accessory && row.attr == "rs_handbrake_sensitivity" {
+                            if let Some(Value::Int(n)) = &row.value {
+                                if let Ok(sensitivity) = u8::try_from(*n) {
+                                    set_accessory_curve(&app, sensitivity);
+                                }
+                            }
                         }
                         if let Some(v) = &row.value {
                             known_values.lock().unwrap().insert(row.attr.to_string(), v.clone());
@@ -1832,6 +1905,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let visible_categories = visible_categories.clone();
         let app_weak = app.as_weak();
         let test_reader = test_reader.clone();
+        let accessory_reader = accessory_reader.clone();
         let test_device = test_device.clone();
         let test_model = test_model.clone();
         let test_usb = test_usb.clone();
@@ -1847,6 +1921,7 @@ fn main() -> Result<(), slint::PlatformError> {
             // `rebuild_sidebar`).
             if index == app.get_setup_index() {
                 stop_test_monitor(&test_reader);
+                stop_accessory_monitor(&accessory_reader);
                 app.set_selected_category(index);
                 return;
             }
@@ -1857,6 +1932,7 @@ fn main() -> Result<(), slint::PlatformError> {
             // request below, which fetches the identity rows); leaving it
             // stops the reader so no fd stays open behind other pages.
             if cat == Category::Info {
+                stop_accessory_monitor(&accessory_reader);
                 start_test_monitor(
                     app_weak.clone(),
                     test_reader.clone(),
@@ -1866,6 +1942,11 @@ fn main() -> Result<(), slint::PlatformError> {
                 );
             } else {
                 stop_test_monitor(&test_reader);
+                if cat == Category::Accessory {
+                    start_accessory_monitor(app_weak.clone(), accessory_reader.clone());
+                } else {
+                    stop_accessory_monitor(&accessory_reader);
+                }
             }
             set(&current_category, cat);
             app.set_selected_category(bridge::index_of(&visible, cat));

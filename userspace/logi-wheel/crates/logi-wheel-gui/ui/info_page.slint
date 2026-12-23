@@ -97,7 +97,8 @@ component GateBadge inherits Rectangle {
 // The RS accessory is drawn in two transparent layers so only the lever
 // rotates. Both SVGs use the same 260 x 340 viewBox; the lever pivots at its
 // socket in the base. The switch thumb follows the physical mode reading.
-component RsAccessoryModel inherits Rectangle {
+export component RsAccessoryModel inherits Rectangle {
+    in property <float> model-scale: 1;
     in property <string> mode: "";
     in property <bool> shift-up: false;
     in property <bool> shift-down: false;
@@ -110,8 +111,8 @@ component RsAccessoryModel inherits Rectangle {
         : root.mode == "shifter" && root.shift-down ? -14deg
         : 0deg;
 
-    width: 260px;
-    height: 340px;
+    width: 260px * root.model-scale;
+    height: 340px * root.model-scale;
     background: transparent;
 
     Image {
@@ -125,17 +126,17 @@ component RsAccessoryModel inherits Rectangle {
         height: 100%;
         source: @image-url("assets/rs-shifter-lever.svg");
         image-fit: contain;
-        transform-origin: { x: 130px, y: 224px };
+        transform-origin: { x: 130px * root.model-scale, y: 224px * root.model-scale };
         transform-rotation: root.lever-angle;
         animate transform-rotation { duration: 100ms; easing: ease-in-out; }
     }
     Rectangle {
-        x: root.mode == "shifter" ? 97px
-            : root.mode == "analog-handbrake" ? 141px : 119px;
-        y: 289px;
-        width: 22px;
-        height: 12px;
-        border-radius: 6px;
+        x: (root.mode == "shifter" ? 97px
+            : root.mode == "analog-handbrake" ? 141px : 119px) * root.model-scale;
+        y: 289px * root.model-scale;
+        width: 22px * root.model-scale;
+        height: 12px * root.model-scale;
+        border-radius: 6px * root.model-scale;
         background: Theme.accent;
         opacity: root.mode == "" ? 0.4 : 1;
         animate x { duration: 140ms; }

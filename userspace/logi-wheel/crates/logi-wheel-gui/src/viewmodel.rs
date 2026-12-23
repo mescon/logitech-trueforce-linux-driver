@@ -17,7 +17,7 @@ use logi_wheel_core::curve::Curve;
 use logi_wheel_core::onboard::{self, OnboardEditor, OnboardError};
 use logi_wheel_core::profiles;
 use logi_wheel_core::sysfs::SysfsIo;
-use logi_wheel_core::{Category, Color, Device, DeviceInfo, Error, Kind, Mode, ModeReq, Value};
+use logi_wheel_core::{Category, Color, Device, DeviceInfo, Error, Kind, Mode, ModeReq, Value, ACCESSORY_REGISTRY};
 use std::cell::RefCell;
 use std::path::PathBuf;
 
@@ -107,8 +107,8 @@ impl<S: SysfsIo> ViewModel<S> {
     /// model, not "DD with everything missing").
     pub fn rows_for(&self, cat: Category) -> Vec<Row> {
         let mode = self.device.current_mode().ok();
-        self.device
-            .settings()
+        let settings = if cat == Category::Accessory { ACCESSORY_REGISTRY } else { self.device.settings() };
+        settings
             .iter()
             .filter(|spec| spec.category == cat)
             .map(|spec| self.row_from_spec(spec, mode))
@@ -117,7 +117,8 @@ impl<S: SysfsIo> ViewModel<S> {
 
     /// Read one edited row without querying every other setting on the page.
     pub fn row_for(&self, cat: Category, attr: &str) -> Option<Row> {
-        let spec = self.device.settings().iter().find(|spec| spec.category == cat && spec.attr == attr)?;
+        let settings = if cat == Category::Accessory { ACCESSORY_REGISTRY } else { self.device.settings() };
+        let spec = settings.iter().find(|spec| spec.category == cat && spec.attr == attr)?;
         Some(self.row_from_spec(spec, self.device.current_mode().ok()))
     }
 

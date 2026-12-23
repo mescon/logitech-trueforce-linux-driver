@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 use crate::error::{map_io_error, Error, Mode};
 use crate::kind::Kind;
-use crate::registry::{CLASSIC_REGISTRY, REGISTRY};
+use crate::registry::{ACCESSORY_REGISTRY, CLASSIC_REGISTRY, REGISTRY};
 use crate::setting::{Access, Category, ModeReq, SettingSpec};
 use crate::standalone_rs;
 use crate::sysfs::{RealSysfs, SysfsIo};
@@ -53,7 +53,8 @@ impl WheelModel {
     /// model-only free function for the same reason as
     /// [`WheelModel::settings`].
     pub fn category_has_content(self, cat: Category) -> bool {
-        matches!(cat, Category::Info | Category::Profiles) || self.settings().iter().any(|s| s.category == cat)
+        matches!(cat, Category::Info | Category::Profiles | Category::Accessory)
+            || self.settings().iter().any(|s| s.category == cat)
     }
 }
 
@@ -552,7 +553,7 @@ impl Device<RealSysfs> {
 
 impl<S: SysfsIo> Device<S> {
     fn standalone_rs_controls(&self, attr: &str) -> bool {
-        standalone_rs::is_attr(attr) && self.model == WheelModel::G923 && self.hid_id().is_some()
+        standalone_rs::is_attr(attr)
     }
 
     pub fn with_io(io: S) -> Device<S> {
@@ -650,12 +651,16 @@ impl<S: SysfsIo> Device<S> {
     /// collide (the classic set has no `wheel_` prefix), so a plain attr
     /// lookup does not need to know which wheel is connected.
     pub fn spec(attr: &str) -> Option<&'static SettingSpec> {
-        REGISTRY.iter().find(|s| s.attr == attr).or_else(|| CLASSIC_REGISTRY.iter().find(|s| s.attr == attr))
+        REGISTRY.iter().chain(CLASSIC_REGISTRY).chain(ACCESSORY_REGISTRY).find(|s| s.attr == attr)
     }
 
     pub fn available(&self, attr: &str) -> bool {
         if self.standalone_rs_controls(attr) {
-            return standalone_rs::find_node().is_some() && !self.wrong_accessory_mode(attr);
+            return if attr == standalone_rs::SAVE_ATTR {
+                standalone_rs::save_supported().unwrap_or(false)
+            } else {
+                standalone_rs::find_node().is_some()
+            };
         }
         if !self.io.exists(attr) {
             return false;
@@ -800,7 +805,10 @@ impl<S: SysfsIo> Device<S> {
     /// what a plain `available`-then-`read` pair already costs.
     pub fn read_supported(&self, attr: &str) -> Result<Option<Value>, Error> {
         if self.standalone_rs_controls(attr) {
-            if standalone_rs::find_node().is_none() || self.wrong_accessory_mode(attr) {
+            if standalone_rs::find_node().is_none() {
+                return Ok(None);
+            }
+            if attr == standalone_rs::SAVE_ATTR && !standalone_rs::save_supported()? {
                 return Ok(None);
             }
             return self.read(attr).map(Some);
@@ -831,9 +839,8 @@ impl<S: SysfsIo> Device<S> {
     /// it cannot be read (no accessory, a driver without the attribute, or
     /// the firmware reporting a value this build does not know).
     pub fn accessory_mode(&self) -> Option<String> {
-        if self.standalone_rs_controls(standalone_rs::MODE_ATTR) {
-            return standalone_rs::read(standalone_rs::MODE_ATTR).ok();
-        }
+        // A base-attached accessory and a separate direct-USB unit may both
+        // be present. The base's wheel_* settings must follow its own mode.
         if !self.io.exists("wheel_accessory_mode") {
             return None;
         }
@@ -913,6 +920,9 @@ impl<S: SysfsIo> Device<S> {
         let attr = spec.attr;
         spec.kind.validate(v)?;
         if self.standalone_rs_controls(attr) {
+            if attr == standalone_rs::SAVE_ATTR && matches!(v, Value::Trigger) {
+                return standalone_rs::save_actuation();
+            }
             if let Value::Int(pct) = v {
                 return standalone_rs::write(attr, *pct as u8);
             }
