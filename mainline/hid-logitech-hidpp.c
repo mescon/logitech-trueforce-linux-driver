@@ -5431,7 +5431,7 @@ static void hidpp_ff_retry_work(struct work_struct *work)
  * has been probed. Do not call any function on either until a G HUB
  * capture decodes the wire format (see docs/PROTOCOL_SPECIFICATION.md).
  */
-#define HIDPP_DD_PAGE_BANDED_AXIS		0x80B1	/* Shift/handbrake actuation-point config (accessory-only, undecoded) */
+#define HIDPP_DD_PAGE_BANDED_AXIS		0x80B1	/* Shift/handbrake actuation-point config (accessory-only) */
 #define HIDPP_DD_PAGE_DEVICE_MODE		0x1B30	/* Accessory operating-mode indicator (accessory-only, undecoded) */
 
 /*
@@ -15379,49 +15379,79 @@ static DEVICE_ATTR(wheel_accessory, 0444, wheel_accessory_show, NULL);
  * RS Shifter & Handbrake actuation points: feature 0x80B1 (BANDED_AXIS) on
  * the accessory itself, ff->idx_shifter_banded on dev ff->shifter_dev_idx.
  *
- * A band is addressed by [group][band] and carries a signed 32-bit position
- * on the lever's travel. Group 0 is the sequential shifter and holds TWO
- * bands, one per shift direction; group 1 is the digital handbrake and holds
- * one. fn2 reads a band, fn3 writes it. Decoded from G Hub captures on
- * 2026-07-28 by typing five known slider values and fitting the writes.
+ * A band is addressed by [group][band] and is a stretch of the lever's
+ * travel in which a button is held down. Group 0 is the sequential shifter
+ * and holds TWO bands, one per shift direction; group 1 is the digital
+ * handbrake and holds one. fn2 reads a band, fn3 writes it, fn5 switches it
+ * on or off.
  *
- * G Hub's own scales, both linear in the 1-100 the UI accepts:
+ * A band is two unsigned big-endian 16-bit points on the travel, 0..65535:
+ * where the button engages (entry) and the end of travel it runs to (exit).
+ * G Hub's slider moves the entry point only, linearly over these ranges:
  *
- *   shift:     +/- pct * 0.008 of full scale, symmetric about centre, so the
- *              slider spans 80% of the lever travel rather than all of it.
- *   handbrake: pct * 944.64 in the same units, negative.
+ *   group 0 band 0:  entry 0%..40% of travel,   exit 0
+ *   group 0 band 1:  entry 100%..70% of travel, exit 65535
+ *   group 1 band 0:  entry 100%..1% of travel,  exit 65535
  *
- * The handbrake scale overflows 16 bits above about 69%, and G Hub truncates
- * there: it writes 75% as 5312 rather than 70848, wrapping to a point far
- * SHORTER than 50%. The wheel accepts the full 32-bit value happily (tested:
- * -94464 stored and read back verbatim), so this driver writes the true
- * value rather than reproducing that overflow. It means high actuation
- * points will not match G Hub's behaviour above ~69%; ours is the one that
- * follows the slider monotonically.
+ * so a higher setting always means the button fires earlier in the movement.
+ * G Hub follows every fn3 with fn5 [group][band][1]: writing a band does not
+ * switch it on, and a band that is off sends no button.
+ *
+ * Until 0.43.7 this driver read the four bytes as one signed little-endian
+ * 32-bit number. That fitted the handful of captured slider positions it
+ * was derived from and nothing in between, so most settings landed on the
+ * wrong point. The captures (dev/captures/2026-07-28_shifter_*.pcapng)
+ * read cleanly as entry/exit pairs: 50% is 3333 0000, d999 ffff and
+ * 8147 ffff.
  */
 #define HIDPP_DD_BAND_GROUP_SHIFT	0
 #define HIDPP_DD_BAND_GROUP_HANDBRAKE	1
-/* Units per percent, scaled by 100 to keep the arithmetic integer. */
-#define HIDPP_DD_BAND_SHIFT_SCALE	52428
-#define HIDPP_DD_BAND_HANDBRAKE_SCALE	94464
+/* How much of the travel each slider covers, in percent. */
+#define HIDPP_DD_BAND_SHIFT_LOW_SPAN	40
+#define HIDPP_DD_BAND_SHIFT_HIGH_SPAN	30
+#define HIDPP_DD_BAND_HANDBRAKE_SPAN	99
+
+/* A point on the travel given in hundredths of a percent, as the wire wants it. */
+static u16 hidpp_dd_band_point(unsigned int hundredths)
+{
+	return DIV_ROUND_CLOSEST(hundredths * 65535U, 10000U);
+}
+
+/* The slider value behind a band whose entry point covers @span percent. */
+static unsigned int hidpp_dd_band_percent(u16 entry, u16 exit,
+					  unsigned int span)
+{
+	unsigned int width = entry > exit ? entry - exit : exit - entry;
+
+	return min(DIV_ROUND_CLOSEST(width * 10000U, span * 65535U), 100U);
+}
 
 static int hidpp_dd_band_write(struct hidpp_dd_ff_data *ff, u8 group, u8 band,
-			       s32 value)
+			       u16 entry, u16 exit)
 {
 	struct hidpp_report response;
 	u8 params[6];
+	u8 enable[3] = { group, band, 1 };
+	int ret;
 
 	params[0] = group;
 	params[1] = band;
-	put_unaligned_le32(value, &params[2]);
+	put_unaligned_be16(entry, &params[2]);
+	put_unaligned_be16(exit, &params[4]);
+	ret = hidpp_send_fap_to_device_sync(ff->hidpp, ff->shifter_dev_idx,
+					    ff->idx_shifter_banded,
+					    0x30 /* fn3 set band */,
+					    params, sizeof(params), &response);
+	if (ret)
+		return ret;
 	return hidpp_send_fap_to_device_sync(ff->hidpp, ff->shifter_dev_idx,
 					     ff->idx_shifter_banded,
-					     0x30 /* fn3 set band */,
-					     params, sizeof(params), &response);
+					     0x50 /* fn5 enable band */,
+					     enable, sizeof(enable), &response);
 }
 
 static int hidpp_dd_band_read(struct hidpp_dd_ff_data *ff, u8 group, u8 band,
-			      s32 *value)
+			      u16 *entry, u16 *exit)
 {
 	struct hidpp_report response;
 	u8 params[2] = { group, band };
@@ -15434,7 +15464,8 @@ static int hidpp_dd_band_read(struct hidpp_dd_ff_data *ff, u8 group, u8 band,
 					    params, sizeof(params), &response);
 	if (ret)
 		return ret;
-	*value = get_unaligned_le32(&response.fap.params[2]);
+	*entry = get_unaligned_be16(&response.fap.params[2]);
+	*exit = get_unaligned_be16(&response.fap.params[4]);
 	return 0;
 }
 
@@ -15463,14 +15494,15 @@ static struct hidpp_dd_ff_data *hidpp_dd_accessory_ff(struct hidpp_device *hidpp
 }
 
 /*
- * wheel_shift_actuation: how far the sequential shifter must be pushed
- * before a shift registers, 1-100 (G Hub's own range - it refuses 0).
+ * wheel_shift_actuation: how early in the sequential shifter's movement a
+ * shift registers, 1-100 (G Hub's own range - it refuses 0). Higher fires
+ * closer to the lever's rest position.
  *
  * Named actuation, not sensitivity, even though G Hub calls it
  * "Vaxlingskanslighet": it is a trigger POINT, not response shaping, and
  * this project treats a *_sensitivity attr as one of an axis's shaping
  * generators. Pairs with wheel_handbrake_actuation.
- * Writes both of group 0's bands, one per direction, symmetric about centre.
+ * Writes both of group 0's bands, one per direction.
  */
 static ssize_t wheel_shift_actuation_show(struct device *dev,
 					    struct device_attribute *attr,
@@ -15478,19 +15510,19 @@ static ssize_t wheel_shift_actuation_show(struct device *dev,
 {
 	struct hid_device *hid = to_hid_device(dev);
 	struct hidpp_dd_ff_data *ff;
-	s32 value;
+	u16 entry, exit;
 	int ret;
 
 	ff = hidpp_dd_accessory_ff(hid_get_drvdata(hid), &ret);
 	if (!ff)
 		return ret;
-	ret = hidpp_dd_band_read(ff, HIDPP_DD_BAND_GROUP_SHIFT, 1, &value);
+	ret = hidpp_dd_band_read(ff, HIDPP_DD_BAND_GROUP_SHIFT, 1, &entry, &exit);
 	if (ret)
 		return hidpp_errno(hid, ret, "read shift actuation");
-	/* Band 1 holds the negative direction; report the magnitude as percent. */
-	return sysfs_emit(buf, "%d\n",
-			  DIV_ROUND_CLOSEST(abs(value) * 100,
-					    HIDPP_DD_BAND_SHIFT_SCALE));
+	/* Both bands follow the one slider; band 1 is the one read back. */
+	return sysfs_emit(buf, "%u\n",
+			  hidpp_dd_band_percent(entry, exit,
+						HIDPP_DD_BAND_SHIFT_HIGH_SPAN));
 }
 
 static ssize_t wheel_shift_actuation_store(struct device *dev,
@@ -15500,7 +15532,6 @@ static ssize_t wheel_shift_actuation_store(struct device *dev,
 	struct hid_device *hid = to_hid_device(dev);
 	struct hidpp_dd_ff_data *ff;
 	unsigned int pct;
-	s32 magnitude;
 	int ret;
 
 	ff = hidpp_dd_accessory_ff(hid_get_drvdata(hid), &ret);
@@ -15509,13 +15540,16 @@ static ssize_t wheel_shift_actuation_store(struct device *dev,
 	if (kstrtouint(buf, 10, &pct) || pct < 1 || pct > 100)
 		return -EINVAL;
 
-	magnitude = (s32)(((s64)pct * HIDPP_DD_BAND_SHIFT_SCALE) / 100);
-	ret = hidpp_dd_band_write(ff, HIDPP_DD_BAND_GROUP_SHIFT, 0, magnitude);
+	ret = hidpp_dd_band_write(ff, HIDPP_DD_BAND_GROUP_SHIFT, 0,
+				  hidpp_dd_band_point(HIDPP_DD_BAND_SHIFT_LOW_SPAN * pct),
+				  0);
 	if (ret)
-		return hidpp_errno(hid, ret, "set shift actuation (up)");
-	ret = hidpp_dd_band_write(ff, HIDPP_DD_BAND_GROUP_SHIFT, 1, -magnitude);
+		return hidpp_errno(hid, ret, "set shift actuation (band 0)");
+	ret = hidpp_dd_band_write(ff, HIDPP_DD_BAND_GROUP_SHIFT, 1,
+				  hidpp_dd_band_point(10000 - HIDPP_DD_BAND_SHIFT_HIGH_SPAN * pct),
+				  U16_MAX);
 	if (ret)
-		return hidpp_errno(hid, ret, "set shift actuation (down)");
+		return hidpp_errno(hid, ret, "set shift actuation (band 1)");
 	return count;
 }
 /*
@@ -15578,8 +15612,8 @@ static DEVICE_ATTR(wheel_shift_actuation, 0664,
 		   wheel_shift_actuation_store);
 
 /*
- * wheel_handbrake_actuation: how far the handbrake must be pulled before the
- * digital handbrake button fires, 1-100. Only meaningful with the unit in
+ * wheel_handbrake_actuation: how early in the pull the digital handbrake
+ * button fires, 1-100. Higher fires sooner. Only meaningful with the unit in
  * digital-handbrake mode; the analog mode uses the curve instead.
  */
 static ssize_t wheel_handbrake_actuation_show(struct device *dev,
@@ -15588,18 +15622,18 @@ static ssize_t wheel_handbrake_actuation_show(struct device *dev,
 {
 	struct hid_device *hid = to_hid_device(dev);
 	struct hidpp_dd_ff_data *ff;
-	s32 value;
+	u16 entry, exit;
 	int ret;
 
 	ff = hidpp_dd_accessory_ff(hid_get_drvdata(hid), &ret);
 	if (!ff)
 		return ret;
-	ret = hidpp_dd_band_read(ff, HIDPP_DD_BAND_GROUP_HANDBRAKE, 0, &value);
+	ret = hidpp_dd_band_read(ff, HIDPP_DD_BAND_GROUP_HANDBRAKE, 0, &entry, &exit);
 	if (ret)
 		return hidpp_errno(hid, ret, "read handbrake actuation");
-	return sysfs_emit(buf, "%d\n",
-			  DIV_ROUND_CLOSEST(abs(value) * 100,
-					    HIDPP_DD_BAND_HANDBRAKE_SCALE));
+	return sysfs_emit(buf, "%u\n",
+			  hidpp_dd_band_percent(entry, exit,
+						HIDPP_DD_BAND_HANDBRAKE_SPAN));
 }
 
 static ssize_t wheel_handbrake_actuation_store(struct device *dev,
@@ -15609,7 +15643,6 @@ static ssize_t wheel_handbrake_actuation_store(struct device *dev,
 	struct hid_device *hid = to_hid_device(dev);
 	struct hidpp_dd_ff_data *ff;
 	unsigned int pct;
-	s32 value;
 	int ret;
 
 	ff = hidpp_dd_accessory_ff(hid_get_drvdata(hid), &ret);
@@ -15618,8 +15651,9 @@ static ssize_t wheel_handbrake_actuation_store(struct device *dev,
 	if (kstrtouint(buf, 10, &pct) || pct < 1 || pct > 100)
 		return -EINVAL;
 
-	value = -(s32)(((s64)pct * HIDPP_DD_BAND_HANDBRAKE_SCALE) / 100);
-	ret = hidpp_dd_band_write(ff, HIDPP_DD_BAND_GROUP_HANDBRAKE, 0, value);
+	ret = hidpp_dd_band_write(ff, HIDPP_DD_BAND_GROUP_HANDBRAKE, 0,
+				  hidpp_dd_band_point(10000 - HIDPP_DD_BAND_HANDBRAKE_SPAN * pct),
+				  U16_MAX);
 	if (ret)
 		return hidpp_errno(hid, ret, "set handbrake actuation");
 	return count;
