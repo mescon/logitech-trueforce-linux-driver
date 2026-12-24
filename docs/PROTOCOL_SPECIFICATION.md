@@ -1022,9 +1022,14 @@ enumerates each catalog on every init:
     Standalone actuation writes now use correct entry/exit fields, enable
     each band, and verify status. The UI save action remains disabled until
     its full workflow has cold-boot coverage; the ACK-only helper is removed.
-    Actuation saves do not include the analog curve. The base-attached
-    kernel code still uses the old LE32 model; it was not changed or
-    validated by this standalone recovery.
+    Actuation saves do not include the analog curve.
+
+    The same format holds through an RS50 base. The G HUB captures of
+    2026-07-28 (`dev/captures/2026-07-28_shifter_*.pcapng`) show `fn3`
+    writes of `199a 0000` / `eccc ffff` at 25%, `3333 0000` / `d999 ffff`
+    at 50% and `8147 ffff` for the handbrake at 50%, each followed by
+    `fn5 [axis,band,1]`. The kernel driver wrote the old LE32 model until
+    0.43.7 and now writes entry/exit pairs and the enable.
 
   - **`0x1B30` DEVICE_MODE** - also unique to this sub-device. Same
     first-party naming source as `0x80B1`.

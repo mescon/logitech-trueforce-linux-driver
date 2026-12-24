@@ -101,8 +101,8 @@ pub const REGISTRY: &[SettingSpec] = &[
     // shaping pair so that pair stays adjacent for the shaping toggle.
     // These are trigger POINTS, not response shaping, so they are not
     // part of any axis's sensitivity/curve block.
-    SettingSpec { attr: "wheel_shift_actuation", label: "Shift actuation", help: "How far the sequential shifter must be pushed before a shift registers. Lower triggers further from centre, higher triggers sooner. Needs the shifter accessory connected, in shifter mode.", category: Pedals, kind: Kind::IntRange { min: 1, max: 100, step: 1, unit: "%" }, access: ReadWrite, mode_req: Any },
-    SettingSpec { attr: "wheel_handbrake_actuation", label: "Handbrake actuation", help: "How far the handbrake must be pulled before the digital handbrake button fires. Only applies in digital-handbrake mode; the analog mode uses the handbrake curve instead. Needs the handbrake accessory connected.", category: Pedals, kind: Kind::IntRange { min: 1, max: 100, step: 1, unit: "%" }, access: ReadWrite, mode_req: Any },
+    SettingSpec { attr: "wheel_shift_actuation", label: "Shift actuation", help: "How early in the sequential shifter's movement a shift registers. Higher triggers sooner. Needs the shifter accessory connected, in shifter mode.", category: Pedals, kind: Kind::IntRange { min: 1, max: 100, step: 1, unit: "%" }, access: ReadWrite, mode_req: Any },
+    SettingSpec { attr: "wheel_handbrake_actuation", label: "Handbrake actuation", help: "How early in the pull the digital handbrake button fires. Higher fires sooner. Only applies in digital-handbrake mode; the analog mode uses the handbrake curve instead. Needs the handbrake accessory connected.", category: Pedals, kind: Kind::IntRange { min: 1, max: 100, step: 1, unit: "%" }, access: ReadWrite, mode_req: Any },
     // --- LIGHTSYNC (RS50 RGB strip) ---
     // Effect first (it decides whether the slot fields even apply), then the
     // global brightness, then the active-slot group in the order you'd set

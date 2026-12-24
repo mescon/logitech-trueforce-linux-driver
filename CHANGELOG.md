@@ -7,6 +7,16 @@ the contract is "it works on RS50 and G Pro as listed here".
 
 ## Unreleased
 
+**Shift and handbrake actuation on an RS50 or G PRO base now land where
+G HUB puts them.** `wheel_shift_actuation` and `wheel_handbrake_actuation`
+(the two trigger point sliders on the Pedals page) have encoded their value
+wrongly since 0.21.0: 50 was right, and most other values put the trigger
+somewhere else on the lever's travel. They are now written the way G HUB
+writes them, and a write also switches the trigger on, as G HUB does. A
+higher value fires earlier in the movement. If you tuned either setting by
+feel on an older release, set it again. Thanks to StonyTark1117, whose work
+on the directly connected shifter found the mistake (#179).
+
 **The RS Shifter & Handbrake can be set up when it is plugged straight into
 the PC.** That is how it is used with a G923, which has no accessory port.
 Until now its three settings were only reachable through an RS50 or G PRO
