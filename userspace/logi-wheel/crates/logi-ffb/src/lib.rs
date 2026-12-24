@@ -35,26 +35,6 @@ pub fn note_to(path: &std::path::Path, msg: &str) {
     }
 }
 
-#[cfg(test)]
-mod note_tests {
-    #[test]
-    fn note_to_appends_one_line_per_call() {
-        let dir = std::env::temp_dir().join(format!("logi-ffb-note-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let log = dir.join("launch.log");
-        super::note_to(&log, "logi-ffb: first");
-        super::note_to(&log, "logi-ffb: second");
-        let text = std::fs::read_to_string(&log).unwrap();
-        assert_eq!(text, "logi-ffb: first\nlogi-ffb: second\n");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn note_to_an_unwritable_path_is_silent() {
-        super::note_to(std::path::Path::new("/proc/no-such-dir/launch.log"), "dropped");
-    }
-}
-
 #[derive(Debug)]
 pub enum Error {
     /// The real wheel's evdev FF node could not be found.
@@ -78,3 +58,23 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {}
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+#[cfg(test)]
+mod note_tests {
+    #[test]
+    fn note_to_appends_one_line_per_call() {
+        let dir = std::env::temp_dir().join(format!("logi-ffb-note-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("launch.log");
+        super::note_to(&log, "logi-ffb: first");
+        super::note_to(&log, "logi-ffb: second");
+        let text = std::fs::read_to_string(&log).unwrap();
+        assert_eq!(text, "logi-ffb: first\nlogi-ffb: second\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn note_to_an_unwritable_path_is_silent() {
+        super::note_to(std::path::Path::new("/proc/no-such-dir/launch.log"), "dropped");
+    }
+}

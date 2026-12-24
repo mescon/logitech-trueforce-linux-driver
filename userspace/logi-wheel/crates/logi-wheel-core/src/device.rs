@@ -668,7 +668,7 @@ impl<S: SysfsIo> Device<S> {
     pub fn available(&self, attr: &str) -> bool {
         if self.standalone_rs_controls(attr) {
             return if attr == standalone_rs::SAVE_ATTR {
-                standalone_rs::save_supported().unwrap_or(false)
+                false
             } else {
                 standalone_rs::find_node().is_some()
             };
@@ -819,7 +819,7 @@ impl<S: SysfsIo> Device<S> {
             if standalone_rs::find_node().is_none() {
                 return Ok(None);
             }
-            if attr == standalone_rs::SAVE_ATTR && !standalone_rs::save_supported()? {
+            if attr == standalone_rs::SAVE_ATTR {
                 return Ok(None);
             }
             return self.read(attr).map(Some);
@@ -1050,7 +1050,9 @@ mod tests {
         assert_eq!(d.read("wheel_led_apply").unwrap(), Value::Trigger);
         // even with the file entirely absent
         assert_eq!(d.read("wheel_calibrate_here").unwrap(), Value::Trigger);
-        assert_eq!(d.read("rs_save_actuation").unwrap(), Value::Trigger);
+        // Persistent RS saving is deliberately absent from the registry.
+        assert!(!d.available("rs_save_actuation"));
+        assert_eq!(d.read("rs_save_actuation"), Err(Error::Invalid));
     }
 
     #[test]

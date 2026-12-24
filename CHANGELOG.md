@@ -13,16 +13,16 @@ Until now its three settings were only reachable through an RS50 or G PRO
 base. Both apps gain an **RS Shifter & Handbrake** page that appears while
 the shifter is connected by its own USB cable, with or without a wheel: the
 switch position, shift sensitivity, digital handbrake actuation and analog
-handbrake sensitivity, plus a live view of the lever. **Save actuation to
-device** stores the two trigger points in the shifter so they survive an
-unplug. The analog curve is not stored by the shifter and returns to linear
-when it loses power, and the shifter cannot report its sensitivity value,
-so the page starts at 50 and follows what you set. The Info / Testing page
+handbrake sensitivity, plus a live view of the lever. Storing the trigger
+points in the shifter itself is not offered yet, so a change lasts until
+it loses power. The analog curve returns to linear when it loses
+power, and the shifter cannot report its sensitivity value, so the page
+starts at 50 and follows what you set. The Info / Testing page
 now draws the lever and its mode for either connection. In `logi-wheel`
 the number keys after 4 move up by one (LIGHTSYNC is 6, Profiles 7, Setup
 8). The udev rule gives the desktop user access to the shifter's settings
 interface. Thanks to StonyTark1117 for the work and the hardware testing
-(#175, #176, #177).
+(#175, #176, #177, #179).
 
 ## 0.43.6 - 2026-12-08
 
