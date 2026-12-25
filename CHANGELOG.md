@@ -5,7 +5,7 @@ changes to the sysfs surface, minor versions add supported wheels or
 new attributes, patch versions are bug fixes and documentation. Pre-1.0
 the contract is "it works on RS50 and G Pro as listed here".
 
-## Unreleased
+## 0.43.7 - 2026-12-26
 
 **Shift and handbrake actuation on an RS50 or G PRO base now land where
 G HUB puts them.** `wheel_shift_actuation` and `wheel_handbrake_actuation`
@@ -33,6 +33,28 @@ the number keys after 4 move up by one (LIGHTSYNC is 6, Profiles 7, Setup
 8). The udev rule gives the desktop user access to the shifter's settings
 interface. Thanks to StonyTark1117 for the work and the hardware testing
 (#175, #176, #177, #179).
+
+**Shift lights in `logi-tf-sim` can be lined up with a game's own.** The
+three points (`leds.shift_start`, `leds.shift_end`, `leds.shift_flash`) now
+take one decimal, since a whole percent of the redline is 80 rpm on an
+8000 rpm engine. A file with whole numbers reads and writes as before. The
+shift flash has its own rate, `leds.shift_flash_rate`, 1 to 10 flashes a
+second with a default of 4; it used to borrow the pit limiter's slower
+rhythm. In the window the sliders show one decimal and have - and +
+buttons for 0.1% steps. In the terminal app the `i` line takes decimals
+and the rate as an optional fourth number. Asked for by 7oxicshadow (#161).
+
+**`setup.sh` no longer stops at the apps step on Fedora and openSUSE.** It
+read rpm's "not owned by any package" answer as a package name, took every
+app built from the checkout as packaged and refused to rebuild it.
+
+**TrueForce files go only into the games that use them.** The shim step
+installed Logitech's SDK files into every Proton prefix in the Steam
+library, and each of those games then showed up on the Setup page as a
+TrueForce game. `install-tf-shim.sh` gains `--sdk-sims`, which installs
+into the prefixes of ACC, AC EVO and AC Rally only; `setup.sh`,
+`dkms-update.sh` and the AUR post-install note use it. `--all-steam` and
+`--prefix` are unchanged. Both reported by 7oxicshadow (#161).
 
 ## 0.43.6 - 2026-12-08
 
