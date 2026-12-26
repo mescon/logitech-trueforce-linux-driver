@@ -18,6 +18,10 @@
 //
 // It is safe to leave installed: with the log written and nothing rewritten,
 // the game behaves exactly as it does without it.
+//
+// One thing it does change, further down: wheel polls are answered from a
+// cached state so the game never waits on Wine's input thread (see the
+// state cache in DeviceWrap).
 
 #define DIRECTINPUT_VERSION 0x0800
 #include <winsock2.h>
@@ -1286,6 +1290,136 @@ class DeviceWrap : public IDirectInputDevice8W {
 	DWORD m_oem_id;
 	bool m_oem_tried;
 
+	// State cache. Wine's input thread keeps the device's lock for as
+	// long as reports are queued for it (hid_joystick_read loops on
+	// ReadFile inside the lock), and Poll and GetDeviceState take the same
+	// lock. A game that polls the wheel from its physics thread then
+	// stalls behind the input thread: Assetto Corsa EVO measured blocked
+	// there in a third of all samples, for up to 0.3 s at a time (#121).
+	// So a thread of ours does the polling and the game's calls are
+	// answered from its last good copy, which is at most a few
+	// milliseconds old. Only a successful state is ever served: any
+	// failure, and every call that changes what the state means, goes to
+	// the real device, so the game sees lost input exactly as before.
+	// LOGI_POLL_CACHE=0 switches it off.
+	CRITICAL_SECTION m_cache_lock;	// ours; held for a copy, never a call
+	HANDLE m_cache_thread, m_cache_stop;
+	int m_cache_ok;			// -1 not decided, 0 never, 1 cache this device
+	LONG m_cache_gen;		// bumped by everything that invalidates
+	bool m_cache_valid;
+	DWORD m_state_size;
+	HRESULT m_state_hr, m_poll_hr;
+	BYTE m_state[1024];
+
+	/// Decide once whether this device is cached: a Logitech game
+	/// controller. Mice report relative motion that reading consumes, and
+	/// nothing else has shown the stall.
+	bool cache_wanted(void)
+	{
+		if (m_cache_ok >= 0)
+			return m_cache_ok == 1;
+		m_cache_ok = 0;
+		char v[8];
+		if (GetEnvironmentVariableA("LOGI_POLL_CACHE", v, sizeof(v)) && v[0] == '0') {
+			say("state cache: LOGI_POLL_CACHE=0, every poll goes to DirectInput");
+			return false;
+		}
+		DIDEVCAPS caps;
+		ZeroMemory(&caps, sizeof(caps));
+		caps.dwSize = sizeof(caps);
+		if (FAILED(m_real->GetCapabilities(&caps)))
+			return false;
+		switch (GET_DIDEVICE_TYPE(caps.dwDevType)) {
+		case DI8DEVTYPE_JOYSTICK:
+		case DI8DEVTYPE_GAMEPAD:
+		case DI8DEVTYPE_DRIVING:
+		case DI8DEVTYPE_FLIGHT:
+		case DI8DEVTYPE_1STPERSON:
+		case DI8DEVTYPE_SUPPLEMENTAL:
+			break;
+		default:
+			return false;
+		}
+		unsigned int ids = vidpid();
+		if (LOWORD(ids) != 0x046d)
+			return false;
+		m_cache_stop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+		if (!m_cache_stop)
+			return false;
+		m_cache_thread = CreateThread(nullptr, 0, cache_thread_entry, this, 0, nullptr);
+		if (!m_cache_thread) {
+			CloseHandle(m_cache_stop);
+			m_cache_stop = nullptr;
+			return false;
+		}
+		say("state cache: on for %04x:%04x, the game's polls no longer wait on Wine's input thread",
+		    LOWORD(ids), HIWORD(ids));
+		m_cache_ok = 1;
+		return true;
+	}
+
+	/// Everything that changes what a state read returns calls this, so
+	/// the next read goes to the real device.
+	void cache_invalidate(bool forget_format)
+	{
+		if (m_cache_ok != 1)
+			return;
+		EnterCriticalSection(&m_cache_lock);
+		m_cache_gen++;
+		m_cache_valid = false;
+		if (forget_format)
+			m_state_size = 0;
+		LeaveCriticalSection(&m_cache_lock);
+	}
+
+	static DWORD WINAPI cache_thread_entry(LPVOID self)
+	{
+		static_cast<DeviceWrap *>(self)->cache_loop();
+		return 0;
+	}
+
+	void cache_loop(void)
+	{
+		BYTE tmp[sizeof(m_state)];
+		// The wait is the pacing: one refresh a millisecond.
+		while (WaitForSingleObject(m_cache_stop, 1) == WAIT_TIMEOUT) {
+			EnterCriticalSection(&m_cache_lock);
+			DWORD size = m_state_size;
+			LONG gen = m_cache_gen;
+			LeaveCriticalSection(&m_cache_lock);
+			if (!size)
+				continue;	// the game has not read with this format yet
+			// These two are where the wait on Wine's lock now happens.
+			HRESULT poll_hr = m_real->Poll();
+			HRESULT hr = m_real->GetDeviceState(size, tmp);
+			EnterCriticalSection(&m_cache_lock);
+			if (gen == m_cache_gen) {
+				m_cache_valid = SUCCEEDED(poll_hr) && SUCCEEDED(hr);
+				if (m_cache_valid) {
+					memcpy(m_state, tmp, size);
+					m_state_hr = hr;
+					m_poll_hr = poll_hr;
+				}
+			}
+			LeaveCriticalSection(&m_cache_lock);
+		}
+	}
+
+	/// Stop the cache thread. False if it would not stop, in which case
+	/// it may still be inside the real device and nothing may be freed.
+	bool cache_stop(void)
+	{
+		if (!m_cache_thread)
+			return true;
+		SetEvent(m_cache_stop);
+		if (WaitForSingleObject(m_cache_thread, 2000) != WAIT_OBJECT_0)
+			return false;
+		CloseHandle(m_cache_thread);
+		CloseHandle(m_cache_stop);
+		m_cache_thread = m_cache_stop = nullptr;
+		return true;
+	}
+
 	/// Read this device's USB ids, or 0 if DirectInput will not say.
 	unsigned int vidpid(void)
 	{
@@ -1369,8 +1503,11 @@ class DeviceWrap : public IDirectInputDevice8W {
 public:
 	DeviceWrap(IDirectInputDevice8W *real)
 		: m_real(real), m_ref(1), m_escapes(0), m_oem(nullptr), m_oem_id(0),
-		  m_oem_tried(false)
+		  m_oem_tried(false), m_cache_thread(nullptr), m_cache_stop(nullptr),
+		  m_cache_ok(-1), m_cache_gen(0), m_cache_valid(false), m_state_size(0),
+		  m_state_hr(DI_OK), m_poll_hr(DI_OK)
 	{
+		InitializeCriticalSection(&m_cache_lock);
 	}
 
 	// IUnknown
@@ -1395,6 +1532,13 @@ public:
 	{
 		LONG r = InterlockedDecrement(&m_ref);
 		if (!r) {
+			if (!cache_stop()) {
+				// Our thread is stuck inside the real device. Leaking
+				// this wrapper is the only safe thing left to do.
+				say("state cache: thread did not stop, leaving the device open");
+				return 0;
+			}
+			DeleteCriticalSection(&m_cache_lock);
 			if (m_oem) {
 				// Tell the driver the association is over before
 				// dropping it, or it keeps the device open.
@@ -1409,7 +1553,7 @@ public:
 	}
 
 	// IDirectInputDevice8: everything below is a pass-through except
-	// Escape.
+	// Escape and, for a cached device, Poll and GetDeviceState.
 	HRESULT STDMETHODCALLTYPE GetCapabilities(LPDIDEVCAPS a) override
 	{
 		return m_real->GetCapabilities(a);
@@ -1425,13 +1569,48 @@ public:
 	}
 	HRESULT STDMETHODCALLTYPE SetProperty(REFGUID a, LPCDIPROPHEADER b) override
 	{
-		return m_real->SetProperty(a, b);
+		// Ranges, dead zones and axis modes all change the state.
+		cache_invalidate(false);
+		HRESULT hr = m_real->SetProperty(a, b);
+		cache_invalidate(false);
+		return hr;
 	}
-	HRESULT STDMETHODCALLTYPE Acquire(void) override { return m_real->Acquire(); }
-	HRESULT STDMETHODCALLTYPE Unacquire(void) override { return m_real->Unacquire(); }
+	HRESULT STDMETHODCALLTYPE Acquire(void) override
+	{
+		cache_invalidate(false);
+		HRESULT hr = m_real->Acquire();
+		cache_invalidate(false);
+		return hr;
+	}
+	HRESULT STDMETHODCALLTYPE Unacquire(void) override
+	{
+		cache_invalidate(false);
+		HRESULT hr = m_real->Unacquire();
+		cache_invalidate(false);
+		return hr;
+	}
 	HRESULT STDMETHODCALLTYPE GetDeviceState(DWORD a, LPVOID b) override
 	{
-		return m_real->GetDeviceState(a, b);
+		if (!b || !a || a > sizeof(m_state) || !cache_wanted())
+			return m_real->GetDeviceState(a, b);
+		EnterCriticalSection(&m_cache_lock);
+		if (m_cache_valid && a == m_state_size) {
+			HRESULT hr = m_state_hr;
+			memcpy(b, m_state, a);
+			LeaveCriticalSection(&m_cache_lock);
+			return hr;
+		}
+		LONG gen = m_cache_gen;
+		LeaveCriticalSection(&m_cache_lock);
+		HRESULT hr = m_real->GetDeviceState(a, b);
+		// A good read tells the cache thread which format to keep fresh.
+		if (SUCCEEDED(hr)) {
+			EnterCriticalSection(&m_cache_lock);
+			if (gen == m_cache_gen)
+				m_state_size = a;
+			LeaveCriticalSection(&m_cache_lock);
+		}
+		return hr;
 	}
 	HRESULT STDMETHODCALLTYPE GetDeviceData(DWORD a, LPDIDEVICEOBJECTDATA b, LPDWORD c,
 						DWORD d) override
@@ -1440,7 +1619,10 @@ public:
 	}
 	HRESULT STDMETHODCALLTYPE SetDataFormat(LPCDIDATAFORMAT a) override
 	{
-		return m_real->SetDataFormat(a);
+		cache_invalidate(true);
+		HRESULT hr = m_real->SetDataFormat(a);
+		cache_invalidate(true);
+		return hr;
 	}
 	HRESULT STDMETHODCALLTYPE SetEventNotification(HANDLE a) override
 	{
@@ -1448,7 +1630,10 @@ public:
 	}
 	HRESULT STDMETHODCALLTYPE SetCooperativeLevel(HWND a, DWORD b) override
 	{
-		return m_real->SetCooperativeLevel(a, b);
+		cache_invalidate(false);
+		HRESULT hr = m_real->SetCooperativeLevel(a, b);
+		cache_invalidate(false);
+		return hr;
 	}
 	HRESULT STDMETHODCALLTYPE GetObjectInfo(LPDIDEVICEOBJECTINSTANCEW a, DWORD b,
 						DWORD c) override
@@ -1587,7 +1772,18 @@ public:
 		return hr;
 	}
 
-	HRESULT STDMETHODCALLTYPE Poll(void) override { return m_real->Poll(); }
+	HRESULT STDMETHODCALLTYPE Poll(void) override
+	{
+		if (m_cache_ok == 1) {
+			EnterCriticalSection(&m_cache_lock);
+			bool valid = m_cache_valid;
+			HRESULT hr = m_poll_hr;
+			LeaveCriticalSection(&m_cache_lock);
+			if (valid)
+				return hr;
+		}
+		return m_real->Poll();
+	}
 	HRESULT STDMETHODCALLTYPE SendDeviceData(DWORD a, LPCDIDEVICEOBJECTDATA b, LPDWORD c,
 						 DWORD d) override
 	{
