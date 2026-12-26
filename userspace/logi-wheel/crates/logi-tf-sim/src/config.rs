@@ -622,6 +622,19 @@ impl Config {
         let game = self.games.get(id).map_or(DEFAULT_GAME_INTENSITY, |g| g.intensity);
         (f32::from(self.intensity) / 100.0 * f32::from(game) / 100.0).clamp(0.0, 1.0)
     }
+
+    /// Whether any layer that makes a sound is above zero: the engine, plus
+    /// the other layers when `effects` is on. `airborne` only quiets the
+    /// road, so it does not count.
+    pub fn any_layer_audible(&self) -> bool {
+        use crate::effects::EffectId;
+        if !self.effects {
+            return self.effect_gains.get(EffectId::Engine) > 0;
+        }
+        EffectId::ALL
+            .iter()
+            .any(|&id| id != EffectId::Airborne && self.effect_gains.get(id) > 0)
+    }
 }
 
 #[cfg(test)]

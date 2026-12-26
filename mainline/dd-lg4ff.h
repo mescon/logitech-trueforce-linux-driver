@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #ifndef DD_LG4FF_H
 #define DD_LG4FF_H
+#include <linux/types.h>
 struct hid_device;
 struct hid_report;
 int dd_lg4ff_init(struct hid_device *hdev);
@@ -19,6 +20,10 @@ void dd_lg4ff_deinit(struct hid_device *hdev);
 bool dd_lg4ff_pedals_combined(struct hid_device *hdev);
 
 int dd_lg4ff_raw_event(struct hid_device *hdev, struct hid_report *report, u8 *data, int size);
+
+/* Steering axis for the software condition force. */
+void dd_lg4ff_track_position(struct hid_device *hdev, s32 value,
+			     s32 logical_min, s32 logical_max);
 
 /*
  * Returns the address of this hdev's struct hidpp_device::lg4ff_entry slot

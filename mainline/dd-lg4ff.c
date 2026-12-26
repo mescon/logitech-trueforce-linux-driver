@@ -14,8 +14,10 @@
 #include <linux/hrtimer.h>
 #include <linux/input.h>
 #include <linux/jiffies.h>
+#include <linux/ktime.h>
 #include <linux/math.h>
 #include <linux/module.h>
+#include <linux/seqlock.h>
 #include <linux/spinlock.h>
 #include <linux/timer.h>
 #include <linux/usb.h>
@@ -25,6 +27,7 @@
 #endif
 
 #include "dd-lg4ff.h"
+#include "dd_lg4ff_condition_math.h"
 #include "hid-ids.h"
 
 /*
@@ -163,6 +166,21 @@ struct dd_lg4ff_device_entry {
 	struct dd_lg4ff_effect_state states[DD_LG4FF_MAX_EFFECTS];
 	unsigned peak_ffb_level;
 	s32 ffb_output; /* Slot-0 net force, post-gain; lockless, WRITE_ONCE/READ_ONCE */
+	/*
+	 * Software estimate of the condition slots' force, post-gain, for
+	 * logi-tf-sim: the wheel ignores the slots while it follows the
+	 * TrueForce stream. WRITE_ONCE/READ_ONCE.
+	 */
+	s32 ffb_condition_output;
+	u32 spring_level;	/* percent, 0-100 */
+	u32 damper_level;	/* percent, 0-100 */
+	int resync;		/* ffb_resync: resend all slots next tick */
+	/* Steering axis 0..65535 and its arrival time, paired by the seqcount. */
+	u16 wheel_pos;
+	ktime_t wheel_pos_ts;
+	seqcount_t wheel_pos_seq;
+	bool wheel_pos_seen;
+	struct dd_lg4ff_vel_tracker vel; /* timer-local */
 	int effects_used;
 #ifdef CONFIG_LEDS_CLASS
 	int has_leds;
@@ -724,6 +742,13 @@ static __always_inline int dd_lg4ff_timer(struct dd_lg4ff_device_entry *entry)
 	int effect_id;
 	int i;
 	int ffb_level;
+	int resync;
+	u32 spring_level = READ_ONCE(entry->spring_level);
+	u32 damper_level = READ_ONCE(entry->damper_level);
+	s64 condition_sum = 0;
+	s32 wheel_pos_signed = 0;
+	s32 wheel_vel = 0;
+	bool have_pos;
 
 	if (dd_lg4ff_timer_mode > 0 && usbhid->outhead != usbhid->outtail) {
 		current_period = dd_lg4ff_timer_msecs;
@@ -739,6 +764,23 @@ static __always_inline int dd_lg4ff_timer(struct dd_lg4ff_device_entry *entry)
 	memset(parameters, 0, sizeof(parameters));
 
 	gain = (unsigned)entry->wdata.master_gain * entry->wdata.gain / 0xffff;
+
+	/* No software condition force until the wheel has reported a position. */
+	have_pos = READ_ONCE(entry->wheel_pos_seen);
+	if (have_pos) {
+		unsigned int seq;
+		u16 pos;
+		ktime_t ts;
+
+		do {
+			seq = read_seqcount_begin(&entry->wheel_pos_seq);
+			pos = entry->wheel_pos;
+			ts = entry->wheel_pos_ts;
+		} while (read_seqcount_retry(&entry->wheel_pos_seq, seq));
+		wheel_vel = dd_lg4ff_vel_update(&entry->vel, pos, ktime_to_ns(ts),
+						ktime_get_ns());
+		wheel_pos_signed = (s32)pos - 0x8000;
+	}
 
 	spin_lock_irqsave(&entry->timer_lock, flags);
 
@@ -763,6 +805,11 @@ static __always_inline int dd_lg4ff_timer(struct dd_lg4ff_device_entry *entry)
 				DD_LG4FF_STOP_EFFECT(state);
 				if (!--state->count) {
 					entry->effects_used--;
+					/* Free the slot, as an explicit stop does. */
+					if (state->slot) {
+						entry->slots[state->slot].effect_type = 0;
+						state->slot = 0;
+					}
 					continue;
 				}
 				__set_bit(DD_LG4FF_FF_EFFECT_STARTED, &state->flags);
@@ -798,12 +845,20 @@ static __always_inline int dd_lg4ff_timer(struct dd_lg4ff_device_entry *entry)
 					dd_lg4ff_calculate_resistance(state, &parameters[state->slot]);
 				}
 		}
+
+		/* Only condition effects hold a slot. */
+		if (state->slot != 0 && have_pos)
+			condition_sum += dd_lg4ff_condition_software(
+				state->effect.type, &state->effect.u.condition[0],
+				wheel_pos_signed, wheel_vel, spring_level, damper_level);
 	}
 
 	spin_unlock_irqrestore(&entry->timer_lock, flags);
 
 	parameters[0].level = (long)parameters[0].level * gain / 0xffff;
 	WRITE_ONCE(entry->ffb_output, parameters[0].level);
+	WRITE_ONCE(entry->ffb_condition_output,
+		   dd_lg4ff_condition_scale(condition_sum, gain));
 
 	ffb_level = abs(parameters[0].level);
 	for (i = 1; i < 4; i++) {
@@ -811,10 +866,10 @@ static __always_inline int dd_lg4ff_timer(struct dd_lg4ff_device_entry *entry)
 		parameters[i].k2 = (long)parameters[i].k2 * gain / 0xffff;
 		switch (entry->slots[i].effect_type) {
 			case FF_SPRING:
-				parameters[i].clip = parameters[i].clip * dd_lg4ff_spring_level / 100;
+				parameters[i].clip = parameters[i].clip * spring_level / 100;
 				break;
 			case FF_DAMPER:
-				parameters[i].clip = parameters[i].clip * dd_lg4ff_damper_level / 100;
+				parameters[i].clip = parameters[i].clip * damper_level / 100;
 				break;
 			case FF_FRICTION:
 				parameters[i].clip = parameters[i].clip * dd_lg4ff_friction_level / 100;
@@ -827,10 +882,12 @@ static __always_inline int dd_lg4ff_timer(struct dd_lg4ff_device_entry *entry)
 		entry->peak_ffb_level = ffb_level;
 	}
 
+	/* After a TrueForce hand-back, resend slots the wheel ignored meanwhile. */
+	resync = xchg(&entry->resync, 0);
 	for (i = 0; i < 4; i++) {
 		slot = &entry->slots[i];
 		dd_lg4ff_update_slot(slot, &parameters[i]);
-		if (slot->is_updated) {
+		if (slot->is_updated || resync) {
 			dd_lg4ff_send_cmd(entry, slot->current_cmd);
 			slot->is_updated = 0;
 		}
@@ -917,6 +974,7 @@ static void dd_lg4ff_stop_effects(struct dd_lg4ff_device_entry *entry)
 	dd_lg4ff_send_cmd(entry, cmd);
 
 	WRITE_ONCE(entry->ffb_output, 0);
+	WRITE_ONCE(entry->ffb_condition_output, 0);
 }
 
 /*
@@ -1364,7 +1422,10 @@ static ssize_t dd_lg4ff_range_store(struct device *dev, struct device_attribute 
 {
 	struct hid_device *hid = to_hid_device(dev);
 	struct dd_lg4ff_device_entry *entry;
-	u16 range = simple_strtoul(buf, NULL, 10);
+	unsigned int range;
+
+	if (kstrtouint(buf, 10, &range))
+		return -EINVAL;
 
 	entry = dd_lg4ff_get_entry(hid);
 	if (entry == NULL)
@@ -1372,8 +1433,10 @@ static ssize_t dd_lg4ff_range_store(struct device *dev, struct device_attribute 
 
 	if (range == 0)
 		range = entry->wdata.max_range;
+	range = clamp_t(unsigned int, range, entry->wdata.min_range,
+			entry->wdata.max_range);
 
-	if (entry->wdata.set_range && range >= entry->wdata.min_range && range <= entry->wdata.max_range) {
+	if (entry->wdata.set_range) {
 		entry->wdata.set_range(hid, range);
 		entry->wdata.range = range;
 	}
@@ -1402,7 +1465,11 @@ static ssize_t dd_lg4ff_gain_store(struct device *dev, struct device_attribute *
 {
 	struct hid_device *hid = to_hid_device(dev);
 	struct dd_lg4ff_device_entry *entry;
-	u16 gain = simple_strtoul(buf, NULL, 10);
+	unsigned int gain;
+
+	if (kstrtouint(buf, 10, &gain))
+		return -EINVAL;
+	gain = min(gain, 0xffffU);
 
 	entry = dd_lg4ff_get_entry(hid);
 	if (entry == NULL)
@@ -1439,9 +1506,12 @@ static ssize_t dd_lg4ff_autocenter_store(struct device *dev, struct device_attri
 	struct hid_device *hid = to_hid_device(dev);
 	struct hid_input *hidinput = list_entry(hid->inputs.next, struct hid_input, list);
 	struct input_dev *inputdev = hidinput->input;
-	u16 autocenter = simple_strtoul(buf, NULL, 10);
+	unsigned int autocenter;
 
-	inputdev->ff->set_autocenter(inputdev, autocenter);
+	if (kstrtouint(buf, 10, &autocenter))
+		return -EINVAL;
+
+	inputdev->ff->set_autocenter(inputdev, min(autocenter, 0xffffU));
 
 	return count;
 }
@@ -1467,7 +1537,10 @@ static ssize_t dd_lg4ff_combine_store(struct device *dev, struct device_attribut
 {
 	struct hid_device *hid = to_hid_device(dev);
 	struct dd_lg4ff_device_entry *entry;
-	u16 combine = simple_strtoul(buf, NULL, 10);
+	unsigned int combine;
+
+	if (kstrtouint(buf, 10, &combine))
+		return -EINVAL;
 
 	entry = dd_lg4ff_get_entry(hid);
 	if (entry == NULL)
@@ -1494,6 +1567,39 @@ bool dd_lg4ff_pedals_combined(struct hid_device *hdev)
 	struct dd_lg4ff_device_entry *entry = dd_lg4ff_get_entry(hdev);
 
 	return entry && entry->wdata.combine != 0;
+}
+
+/*
+ * Steering axis for the software condition force, scaled to 0..65535. A
+ * no-op without a classic entry. Interrupts are off across the write
+ * because the engine's hard hrtimer reads the seqcount and would spin
+ * forever if it fired on this CPU mid-write.
+ */
+void dd_lg4ff_track_position(struct hid_device *hdev, s32 value,
+			     s32 logical_min, s32 logical_max)
+{
+	struct dd_lg4ff_device_entry *entry;
+	unsigned long flags;
+	void **slot;
+	s64 span = (s64)logical_max - logical_min;
+	s64 scaled;
+
+	slot = (void **)hidpp_dd_lg4ff_slot(hdev);
+	if (!slot || !*slot || span <= 0)
+		return;
+	entry = *slot;
+
+	scaled = div64_s64(((s64)value - logical_min) * 0xffff, span);
+	scaled = clamp_t(s64, scaled, 0, 0xffff);
+
+	local_irq_save(flags);
+	write_seqcount_begin(&entry->wheel_pos_seq);
+	entry->wheel_pos = (u16)scaled;
+	entry->wheel_pos_ts = ktime_get();
+	write_seqcount_end(&entry->wheel_pos_seq);
+	local_irq_restore(flags);
+	if (!READ_ONCE(entry->wheel_pos_seen))
+		WRITE_ONCE(entry->wheel_pos_seen, true);
 }
 
 /*
@@ -1526,6 +1632,103 @@ static ssize_t dd_lg4ff_ffb_output_show(struct device *dev, struct device_attrib
 
 static struct device_attribute dd_lg4ff_attr_ffb_output =
 	__ATTR(ffb_output, 0444, dd_lg4ff_ffb_output_show, NULL);
+
+static ssize_t dd_lg4ff_ffb_condition_output_show(struct device *dev,
+						   struct device_attribute *attr,
+						   char *buf)
+{
+	struct dd_lg4ff_device_entry *entry = dd_lg4ff_get_entry(to_hid_device(dev));
+
+	if (entry == NULL)
+		return -EINVAL;
+
+	return scnprintf(buf, PAGE_SIZE, "%d\n", READ_ONCE(entry->ffb_condition_output));
+}
+
+static struct device_attribute dd_lg4ff_attr_ffb_condition_output =
+	__ATTR(ffb_condition_output, 0444, dd_lg4ff_ffb_condition_output_show, NULL);
+
+/* Any write resends every slot command on the next tick. */
+static ssize_t dd_lg4ff_ffb_resync_store(struct device *dev,
+					  struct device_attribute *attr,
+					  const char *buf, size_t count)
+{
+	struct dd_lg4ff_device_entry *entry = dd_lg4ff_get_entry(to_hid_device(dev));
+
+	if (entry == NULL)
+		return -EINVAL;
+
+	WRITE_ONCE(entry->resync, 1);
+	return count;
+}
+
+static struct device_attribute dd_lg4ff_attr_ffb_resync =
+	__ATTR(ffb_resync, 0220, NULL, dd_lg4ff_ffb_resync_store);
+
+/* spring_level and damper_level, 0-100 percent. */
+static u32 *dd_lg4ff_level_field(struct device *dev, bool damper)
+{
+	struct dd_lg4ff_device_entry *entry = dd_lg4ff_get_entry(to_hid_device(dev));
+
+	if (entry == NULL)
+		return NULL;
+
+	return damper ? &entry->damper_level : &entry->spring_level;
+}
+
+static ssize_t dd_lg4ff_level_show(struct device *dev, char *buf, bool damper)
+{
+	u32 *level = dd_lg4ff_level_field(dev, damper);
+
+	if (level == NULL)
+		return -EINVAL;
+
+	return scnprintf(buf, PAGE_SIZE, "%u\n", READ_ONCE(*level));
+}
+
+static ssize_t dd_lg4ff_level_store(struct device *dev, const char *buf,
+				     size_t count, bool damper)
+{
+	u32 *level = dd_lg4ff_level_field(dev, damper);
+	unsigned int value;
+
+	if (level == NULL || kstrtouint(buf, 10, &value))
+		return -EINVAL;
+
+	WRITE_ONCE(*level, min(value, 100U));
+	return count;
+}
+
+static ssize_t dd_lg4ff_spring_level_show(struct device *dev,
+					   struct device_attribute *attr, char *buf)
+{
+	return dd_lg4ff_level_show(dev, buf, false);
+}
+
+static ssize_t dd_lg4ff_spring_level_store(struct device *dev,
+					    struct device_attribute *attr,
+					    const char *buf, size_t count)
+{
+	return dd_lg4ff_level_store(dev, buf, count, false);
+}
+
+static ssize_t dd_lg4ff_damper_level_show(struct device *dev,
+					   struct device_attribute *attr, char *buf)
+{
+	return dd_lg4ff_level_show(dev, buf, true);
+}
+
+static ssize_t dd_lg4ff_damper_level_store(struct device *dev,
+					    struct device_attribute *attr,
+					    const char *buf, size_t count)
+{
+	return dd_lg4ff_level_store(dev, buf, count, true);
+}
+
+static struct device_attribute dd_lg4ff_attr_spring_level =
+	__ATTR(spring_level, 0664, dd_lg4ff_spring_level_show, dd_lg4ff_spring_level_store);
+static struct device_attribute dd_lg4ff_attr_damper_level =
+	__ATTR(damper_level, 0664, dd_lg4ff_damper_level_show, dd_lg4ff_damper_level_store);
 
 /*
  * Rewrite the wheel's interface-0 input report to synthesize a combined
@@ -1846,6 +2049,36 @@ int dd_lg4ff_init(struct hid_device *hdev)
 		}
 	}
 
+	/* Set up all state before input_ff_create() and sysfs expose it. */
+	if (mmode_ret == DD_LG4FF_MMODE_IS_MULTIMODE) {
+		BUG_ON(mmode_idx == -1);
+		mmode_wheel = &dd_lg4ff_multimode_wheels[mmode_idx];
+	}
+	dd_lg4ff_init_wheel_data(&entry->wdata, &dd_lg4ff_devices[i], mmode_wheel, real_product_id);
+
+	entry->wdata.master_gain = 0xffff;
+	entry->wdata.gain = 0xffff;
+	entry->spring_level = clamp(dd_lg4ff_spring_level, 0, 100);
+	entry->damper_level = clamp(dd_lg4ff_damper_level, 0, 100);
+
+	spin_lock_init(&entry->timer_lock);
+	seqcount_init(&entry->wheel_pos_seq);
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 15, 0)
+	hrtimer_init(&entry->hrtimer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+	entry->hrtimer.function = dd_lg4ff_timer_hires;
+#else
+	hrtimer_setup(&entry->hrtimer, dd_lg4ff_timer_hires, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+#endif
+
+	/* Set the maximum range to start with */
+	entry->wdata.range = entry->wdata.max_range;
+	if (entry->wdata.set_range)
+		entry->wdata.set_range(hdev, entry->wdata.range);
+
+	dd_lg4ff_init_slots(entry);
+	entry->effects_used = 0;
+
 	/* Set supported force feedback capabilities */
 	for (j = 0; dd_lg4ff_devices[i].ff_effects[j] >= 0; j++)
 		set_bit(dd_lg4ff_devices[i].ff_effects[j], dev->ffbit);
@@ -1859,13 +2092,6 @@ int dd_lg4ff_init(struct hid_device *hdev)
 	ff->playback = dd_lg4ff_play_effect;
 	ff->set_gain = dd_lg4ff_set_gain;
 	ff->destroy = dd_lg4ff_destroy;
-
-	/* Initialize device properties */
-	if (mmode_ret == DD_LG4FF_MMODE_IS_MULTIMODE) {
-		BUG_ON(mmode_idx == -1);
-		mmode_wheel = &dd_lg4ff_multimode_wheels[mmode_idx];
-	}
-	dd_lg4ff_init_wheel_data(&entry->wdata, &dd_lg4ff_devices[i], mmode_wheel, real_product_id);
 
 	set_bit(FF_GAIN, dev->ffbit);
 
@@ -1891,6 +2117,18 @@ int dd_lg4ff_init(struct hid_device *hdev)
 	error = device_create_file(&hdev->dev, &dd_lg4ff_attr_ffb_output);
 	if (error)
 		hid_warn(hdev, "Unable to create sysfs interface for \"ffb_output\", errno %d\n", error);
+	error = device_create_file(&hdev->dev, &dd_lg4ff_attr_ffb_condition_output);
+	if (error)
+		hid_warn(hdev, "Unable to create sysfs interface for \"ffb_condition_output\", errno %d\n", error);
+	error = device_create_file(&hdev->dev, &dd_lg4ff_attr_ffb_resync);
+	if (error)
+		hid_warn(hdev, "Unable to create sysfs interface for \"ffb_resync\", errno %d\n", error);
+	error = device_create_file(&hdev->dev, &dd_lg4ff_attr_spring_level);
+	if (error)
+		hid_warn(hdev, "Unable to create sysfs interface for \"spring_level\", errno %d\n", error);
+	error = device_create_file(&hdev->dev, &dd_lg4ff_attr_damper_level);
+	if (error)
+		hid_warn(hdev, "Unable to create sysfs interface for \"damper_level\", errno %d\n", error);
 	if (test_bit(FF_CONSTANT, dev->ffbit)) {
 		error = device_create_file(&hdev->dev, &dd_lg4ff_attr_gain);
 		if (error)
@@ -1901,26 +2139,6 @@ int dd_lg4ff_init(struct hid_device *hdev)
 				hid_warn(hdev, "Unable to create sysfs interface for \"autocenter\", errno %d\n", error);
 		}
 	}
-
-	/* Set the maximum range to start with */
-	entry->wdata.range = entry->wdata.max_range;
-	if (entry->wdata.set_range)
-		entry->wdata.set_range(hdev, entry->wdata.range);
-
-	dd_lg4ff_init_slots(entry);
-
-	entry->effects_used = 0;
-	entry->wdata.master_gain = 0xffff;
-	entry->wdata.gain = 0xffff;
-
-	spin_lock_init(&entry->timer_lock);
-
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 15, 0)
-	hrtimer_init(&entry->hrtimer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-	entry->hrtimer.function = dd_lg4ff_timer_hires;
-#else
-	hrtimer_setup(&entry->hrtimer, dd_lg4ff_timer_hires, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-#endif
 
 	hid_info(hdev, "Force feedback support for G923 (classic mode)\n");
 	hid_info(hdev, "Hires timer: period = %d ms", dd_lg4ff_timer_msecs);
@@ -1963,6 +2181,10 @@ void dd_lg4ff_deinit(struct hid_device *hdev)
 	device_remove_file(&hdev->dev, &dd_lg4ff_attr_combine_pedals);
 	device_remove_file(&hdev->dev, &dd_lg4ff_attr_range);
 	device_remove_file(&hdev->dev, &dd_lg4ff_attr_ffb_output);
+	device_remove_file(&hdev->dev, &dd_lg4ff_attr_ffb_condition_output);
+	device_remove_file(&hdev->dev, &dd_lg4ff_attr_ffb_resync);
+	device_remove_file(&hdev->dev, &dd_lg4ff_attr_spring_level);
+	device_remove_file(&hdev->dev, &dd_lg4ff_attr_damper_level);
 	if (test_bit(FF_CONSTANT, dev->ffbit)) {
 		device_remove_file(&hdev->dev, &dd_lg4ff_attr_gain);
 		if (test_bit(FF_AUTOCENTER, dev->ffbit))
@@ -1976,6 +2198,7 @@ void dd_lg4ff_deinit(struct hid_device *hdev)
 	 * that call would otherwise still see the last live value.
 	 */
 	WRITE_ONCE(entry->ffb_output, 0);
+	WRITE_ONCE(entry->ffb_condition_output, 0);
 
 	dd_lg4ff_stop_effects(entry);
 

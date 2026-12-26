@@ -160,6 +160,9 @@ pub const CLASSIC_REGISTRY: &[SettingSpec] = &[
     // `Kind::ScaledPercent`.
     SettingSpec { attr: "gain", label: "Overall gain", help: "Global force feedback strength, independent of any game's own gain setting (0-100%).", category: Ffb, kind: Kind::ScaledPercent { raw_max: 65535 }, access: ReadWrite, mode_req: Any },
     SettingSpec { attr: "autocenter", label: "Autocenter", help: "Strength of the wheel's self-centring spring (0-100%, 0 turns it off).", category: Ffb, kind: Kind::ScaledPercent { raw_max: 65535 }, access: ReadWrite, mode_req: Any },
+    // Per-class scales for game effects (new-lg4ff's names); the driver's default is 30.
+    SettingSpec { attr: "spring_level", label: "Game spring level", help: "Strength of spring effects from games, such as a centring force in menus (0-100%).", category: Ffb, kind: PCT, access: ReadWrite, mode_req: Any },
+    SettingSpec { attr: "damper_level", label: "Game damper level", help: "Strength of damper effects from games, the resistance that grows with steering speed. Friction and inertia effects play as damper on this wheel (0-100%).", category: Ffb, kind: PCT, access: ReadWrite, mode_req: Any },
     // Semantics per new-lg4ff's README (combine_pedals section): 1 merges
     // the accelerator with the brake, 2 with the clutch, onto the
     // accelerator's own axis; 0 leaves every pedal on its own axis.

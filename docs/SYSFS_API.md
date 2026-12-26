@@ -12,7 +12,7 @@ This document lists the driver's sysfs attributes. Sysfs is the kernel's setting
 
 The RS50 and the G Pro share most of the attributes here, because the two wheels share the settings code path. Where an attribute is G Pro-only or RS50-only, the text says so.
 
-The **G923 is different**. None of the `wheel_*` attributes below exist on it. Its classic force-feedback engine has its own, smaller attribute set: `range`, `gain`, `autocenter`, `combine_pedals` and `ffb_output`. It also has rev-LED devices under `/sys/class/leds/`. See [G923 Attributes](#g923-attributes-playstation-edition-c266c267) below.
+The **G923 is different**. None of the `wheel_*` attributes below exist on it. Its classic force-feedback engine has its own, smaller attribute set: `range`, `gain`, `autocenter`, `combine_pedals`, `spring_level`, `damper_level`, `ffb_output`, `ffb_condition_output` and `ffb_resync`. It also has rev-LED devices under `/sys/class/leds/`. See [G923 Attributes](#g923-attributes-playstation-edition-c266c267) below.
 
 ---
 
@@ -1395,8 +1395,8 @@ except where noted.
 **Values**: `40` to `900` (degrees)
 
 Steering rotation range. A write of `0` selects the maximum (900). The
-driver ignores out-of-range values. The write succeeds but changes
-nothing.
+driver clamps other values to 40-900. A value that is not a number is
+rejected with `EINVAL`.
 
 ```bash
 echo 540 > range
@@ -1408,7 +1408,8 @@ echo 540 > range
 **Default**: `65535`
 
 Master gain for all effects the classic engine plays. The engine
-multiplies it with the per-application `FF_GAIN` from evdev.
+multiplies it with the per-application `FF_GAIN` from evdev. Values above
+`65535` are clamped.
 
 ### autocenter
 **Access**: Read/Write
@@ -1432,6 +1433,16 @@ this by rewriting the wheel's input report:
 
 The driver clamps values above `2` to `2`.
 
+### spring_level, damper_level
+**Access**: Read/Write
+**Values**: `0` to `100` (percent)
+**Default**: `30`, or the `dd_lg4ff_spring_level` / `dd_lg4ff_damper_level`
+module parameter
+
+Strength of the spring and damper effects games send. Friction and inertia
+effects play as damper on this wheel, so `damper_level` covers them too.
+Values above `100` are clamped.
+
 ### ffb_output
 **Access**: Read-only
 **Values**: roughly `-32768` to `32767` (`0` = no force)
@@ -1442,6 +1453,22 @@ live force feedback into the G923's TrueForce stream while simulated
 TrueForce is running. An active stream makes the wheel follow the stream's
 force field instead of the classic path. So the mirror is what keeps force
 feedback alive during streaming.
+
+### ffb_condition_output
+**Access**: Read-only
+**Values**: roughly `-32768` to `32767` (`0` = no force)
+
+The force the game's spring, damper, friction and inertia effects produce,
+after gain. The wheel's firmware plays those effects, so `ffb_output` does
+not include them. The driver computes this from the steering axis so that
+`logi-tf-sim` can add it to the stream as well. Not hardware-verified.
+
+### ffb_resync
+**Access**: Write-only
+
+Any write makes the engine resend every effect slot on its next tick.
+`logi-tf-sim` writes it when it stops streaming, so effects that started
+while the wheel followed the stream reach the firmware.
 
 ### Rev LEDs
 

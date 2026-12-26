@@ -478,6 +478,8 @@ mod tests {
         fs.set("range", "900");
         fs.set("gain", "0");
         fs.set("autocenter", "0");
+        fs.set("spring_level", "30");
+        fs.set("damper_level", "30");
         fs.set("combine_pedals", "0");
         ViewModel::new(logi_wheel_core::Device::with_io_and_model(fs, logi_wheel_core::WheelModel::G923))
     }
@@ -501,7 +503,7 @@ mod tests {
 
         let ffb = g923_vm().rows_for(Category::Ffb);
         let attrs: Vec<&str> = ffb.iter().map(|r| r.attr).collect();
-        assert_eq!(attrs, vec!["gain", "autocenter"]);
+        assert_eq!(attrs, vec!["gain", "autocenter", "spring_level", "damper_level"]);
 
         // Categories the classic engine has nothing in stay empty, not
         // "every DD row marked unavailable".

@@ -90,6 +90,7 @@ TAG+="uaccess", MODE="0660"
 
 # wheel_* sysfs attributes (only exist on the HID++ interface's hidraw
 # node; the RUN invocation is a no-op on interfaces that lack them).
+# The G923's write-only ffb_resync gets 0222: logi-tf-sim writes it.
 # The wheel_* glob deliberately covers the texture-merge controls too
 # (wheel_tf_merge, wheel_texture_rpm, wheel_texture_intensity,
 # wheel_texture_cylinders): logi-launch and logi-rpm-bridge write those
@@ -98,6 +99,6 @@ TAG+="uaccess", MODE="0660"
 # marker, so a literal shell "$f" must be written "$$f" (passes
 # udevadm verify; on lenient udev versions "$f" happened to survive
 # as a literal, but that is non-portable).
-RUN+="/bin/sh -c 'for f in /sys/class/hidraw/%k/device/wheel_* /sys/class/hidraw/%k/device/range /sys/class/hidraw/%k/device/range_restore /sys/class/hidraw/%k/device/gain /sys/class/hidraw/%k/device/autocenter /sys/class/hidraw/%k/device/combine_pedals /sys/class/hidraw/%k/device/damper_level /sys/class/hidraw/%k/device/spring_level /sys/class/hidraw/%k/device/friction_level; do [ -e \"$$f\" ] || continue; chmod 0666 \"$$f\"; done'"
+RUN+="/bin/sh -c 'for f in /sys/class/hidraw/%k/device/wheel_* /sys/class/hidraw/%k/device/range /sys/class/hidraw/%k/device/range_restore /sys/class/hidraw/%k/device/gain /sys/class/hidraw/%k/device/autocenter /sys/class/hidraw/%k/device/combine_pedals /sys/class/hidraw/%k/device/damper_level /sys/class/hidraw/%k/device/spring_level /sys/class/hidraw/%k/device/friction_level; do [ -e \"$$f\" ] || continue; chmod 0666 \"$$f\"; done; f=/sys/class/hidraw/%k/device/ffb_resync; if [ -e \"$$f\" ]; then chmod 0222 \"$$f\"; fi'"
 
 LABEL="trueforce_end"
