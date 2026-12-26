@@ -5,6 +5,14 @@ changes to the sysfs surface, minor versions add supported wheels or
 new attributes, patch versions are bug fixes and documentation. Pre-1.0
 the contract is "it works on RS50 and G Pro as listed here".
 
+## Unreleased
+
+**Interleaved force-feedback updates no longer build an unbounded G923 queue.**
+The HID++ worker replaces a pending update for the same effect even when other
+effects have commands between them, while preserving each effect's command
+order. This prevents stale feedback from arriving long after a game changes
+surface or enters a menu.
+
 ## 0.43.7 - 2026-12-26
 
 **Shift and handbrake actuation on an RS50 or G PRO base now land where
