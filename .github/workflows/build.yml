@@ -104,6 +104,8 @@ jobs:
         run: make -C tests/texture-merge run
       - name: Effect maths
         run: make -C tests/effect-math run
+      - name: Force-feedback queue lookback
+        run: make -C tests/ff-queue run
 
   sparse:
     name: Sparse Analysis

@@ -179,6 +179,7 @@ static bool dd_is_real_gpro(struct hid_device *hdev)
 #include "hidpp_dd_tf_init.h"
 #include "hidpp_dd_texture_merge.h"
 #include "hidpp_dd_effect_math.h"
+#include "hidpp_dd_ff_queue.h"
 #include <linux/sort.h>
 
 /*
@@ -3494,16 +3495,18 @@ static void hidpp_ff_work_handler(struct work_struct *w)
 }
 
 /*
- * Queue an FFB command, coalescing a run of identical-key updates.
+ * Queue an FFB command, coalescing pending updates for the same effect.
  *
  * A game replaying a constant force re-uploads (and re-plays) the same effect
  * far faster than the device's ~300 command/s HID++ drain rate, so without
  * coalescing the FIFO grows without bound (issue #8). When the newest command
- * shares its (effect_id, command) with the item already at the tail of the
- * pending list, we overwrite that item's payload instead of appending: the
- * device only ever needs the latest state of a given effect, and the tail is
- * by definition not yet in flight (the worker removes items before sending),
- * so this never reorders distinct commands. DESTROY is never coalesced.
+ * shares its (effect_id, command) with the latest pending command for that
+ * effect, overwrite its payload instead of appending. Games can update several
+ * effects in a round-robin sequence, so looking only at the FIFO tail leaves
+ * every update queued and eventually plays forces minutes late. Stop at a
+ * different command for the same effect: a play, stop, or destroy separates
+ * updates whose order must be preserved. Commands for other effects do not
+ * change this effect's state. DESTROY is never coalesced.
  *
  * Reachable from the atomic playback path (input core's event_lock), hence
  * GFP_ATOMIC and a spinlock taken with irqsave.
@@ -3530,15 +3533,22 @@ static int hidpp_ff_queue_work(struct hidpp_ff_private_data *data, int effect_id
 
 	spin_lock_irqsave(&data->lock, flags);
 
-	if (coalescible && !list_empty(&data->pending)) {
-		tail = list_last_entry(&data->pending,
-				       struct hidpp_ff_work_data, node);
-		if (tail->command == command && tail->effect_id == effect_id) {
-			memcpy(tail->params, params, size);
-			tail->size = size;
-			spin_unlock_irqrestore(&data->lock, flags);
-			kfree(wd);
-			return 0;
+	if (coalescible) {
+		list_for_each_entry_reverse(tail, &data->pending, node) {
+			enum hidpp_ff_queue_decision decision =
+				hidpp_ff_queue_decide(effect_id, command,
+						      tail->effect_id, tail->command);
+
+			if (decision == HIDPP_FF_QUEUE_SKIP)
+				continue;
+			if (decision == HIDPP_FF_QUEUE_REPLACE) {
+				memcpy(tail->params, params, size);
+				tail->size = size;
+				spin_unlock_irqrestore(&data->lock, flags);
+				kfree(wd);
+				return 0;
+			}
+			break;
 		}
 	}
 
