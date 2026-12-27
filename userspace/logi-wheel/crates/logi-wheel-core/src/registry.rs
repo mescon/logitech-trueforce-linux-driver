@@ -101,8 +101,8 @@ pub const REGISTRY: &[SettingSpec] = &[
     // shaping pair so that pair stays adjacent for the shaping toggle.
     // These are trigger POINTS, not response shaping, so they are not
     // part of any axis's sensitivity/curve block.
-    SettingSpec { attr: "wheel_shift_actuation", label: "Shift actuation", help: "How far the sequential shifter must be pushed before a shift registers. Lower triggers further from centre, higher triggers sooner. Needs the shifter accessory connected, in shifter mode.", category: Pedals, kind: Kind::IntRange { min: 1, max: 100, step: 1, unit: "%" }, access: ReadWrite, mode_req: Any },
-    SettingSpec { attr: "wheel_handbrake_actuation", label: "Handbrake actuation", help: "How far the handbrake must be pulled before the digital handbrake button fires. Only applies in digital-handbrake mode; the analog mode uses the handbrake curve instead. Needs the handbrake accessory connected.", category: Pedals, kind: Kind::IntRange { min: 1, max: 100, step: 1, unit: "%" }, access: ReadWrite, mode_req: Any },
+    SettingSpec { attr: "wheel_shift_actuation", label: "Shift actuation", help: "How early in the sequential shifter's movement a shift registers. Higher triggers sooner. Needs the shifter accessory connected, in shifter mode.", category: Pedals, kind: Kind::IntRange { min: 1, max: 100, step: 1, unit: "%" }, access: ReadWrite, mode_req: Any },
+    SettingSpec { attr: "wheel_handbrake_actuation", label: "Handbrake actuation", help: "How early in the pull the digital handbrake button fires. Higher fires sooner. Only applies in digital-handbrake mode; the analog mode uses the handbrake curve instead. Needs the handbrake accessory connected.", category: Pedals, kind: Kind::IntRange { min: 1, max: 100, step: 1, unit: "%" }, access: ReadWrite, mode_req: Any },
     // --- LIGHTSYNC (RS50 RGB strip) ---
     // Effect first (it decides whether the slot fields even apply), then the
     // global brightness, then the active-slot group in the order you'd set
@@ -125,6 +125,16 @@ pub const REGISTRY: &[SettingSpec] = &[
     // --- Info ---
     SettingSpec { attr: "wheel_serial", label: "Serial", help: "The wheel's unique serial number, handy for warranty or support. Read-only.", category: Info, kind: Kind::TextField { max_len: 32 }, access: ReadOnly, mode_req: Any },
     SettingSpec { attr: "wheel_firmware", label: "Firmware", help: "The firmware versions running on the wheel base and motor, useful when checking for updates. Read-only.", category: Info, kind: Kind::TextField { max_len: 128 }, access: ReadOnly, mode_req: Any },
+];
+
+/// Settings on the RS Shifter & Handbrake connected directly by USB. These
+/// are independent of whichever wheel is selected in either frontend.
+pub const ACCESSORY_REGISTRY: &[SettingSpec] = &[
+    // Direct USB RS Shifter & Handbrake (046d:c278), via its own HID++ node.
+    SettingSpec { attr: "rs_accessory_mode", label: "RS Shifter mode", help: "The physical switch position on the standalone RS Shifter & Handbrake.", category: Accessory, kind: Kind::TextField { max_len: 24 }, access: ReadOnly, mode_req: Any },
+    SettingSpec { attr: "rs_shift_actuation", label: "RS shift sensitivity", help: "How far the sequential lever moves before a shift registers. Higher triggers closer to center (1-100%).", category: Accessory, kind: Kind::IntRange { min: 1, max: 100, step: 1, unit: "%" }, access: ReadWrite, mode_req: Any },
+    SettingSpec { attr: "rs_handbrake_actuation", label: "RS handbrake actuation", help: "How far the lever moves before the digital handbrake button registers. Higher triggers sooner (1-100%).", category: Accessory, kind: Kind::IntRange { min: 1, max: 100, step: 1, unit: "%" }, access: ReadWrite, mode_req: Any },
+    SettingSpec { attr: "rs_handbrake_sensitivity", label: "RS handbrake sensitivity", help: "Sets how the analog handbrake responds over its travel. Below 50 is gentler at the start; above 50 responds sooner. 50 restores the built-in linear curve. A custom curve resets when the RS USB cable is disconnected. The device cannot report its slider value, so the displayed value starts at an assumed 50 and tracks changes made in this session.", category: Accessory, kind: Kind::IntRange { min: 1, max: 100, step: 1, unit: "%" }, access: ReadWrite, mode_req: Any },
 ];
 
 /// The G923's classic lg4ff-style settings (`range`, `gain`, `autocenter`,

@@ -981,44 +981,56 @@ enumerates each catalog on every init:
     test. The name is first-party (Solaar commit b9e0cf8, sourced from
     LGHUB itself; listed in Solaar's "racing peripherals" group).
 
-    **Decoded 2026-07-28** from G Hub captures. This is the actuation-point
-    store behind the Shift Sensitivity and Handbrake Actuation sliders.
+    **Corrected 2026-12-23 on standalone USB `046d:c278`.** The previous
+    signed-32-bit little-endian interpretation was incorrect. G HUB's
+    `getBandParameters` / `setBandParameters` use **two unsigned 16-bit
+    big-endian fields: entry and exit**.
 
-    A band is addressed by `[group][band]`. It carries a signed 32-bit
-    position on the lever's travel:
+    | fn | params | meaning |
+    |---|---|---|
+    | `fn0` | none | axis count, save-to-NVM capability |
+    | `fn1` | axis | axis, HID page BE16, HID usage BE16, band count, type |
+    | `fn2` | axis, band | read axis, band, entry BE16, exit BE16 |
+    | `fn3` | axis, band, entry BE16, exit BE16 | set parameters |
+    | `fn4` | axis, band | status: bit 1 enabled, bit 0 active |
+    | `fn5` | axis, band, enabled (0/1) | enable/disable the band |
+    | `fn10` | axis | save; await event 1: axis, result (0 success) |
+    | `fn11` | axis | reload; await event 2: axis, result (0 success) |
 
-    | fn | direction | params | meaning |
+    G HUB's installed `devices_0044.json` defines these standalone bands:
+
+    | axis, band | ID | entry % | exit % |
     |---|---|---|---|
-    | `fn0` | read | - | `[groups][?]` - 2 groups on this accessory |
-    | `fn1 [group]` | read | | group info; byte 5 is the band count |
-    | `fn2 [group][band]` | read | | `[group][band][value s32-LE]` |
-    | `fn3 [group][band][value s32-LE]` | write | | set the band |
+    | 0, 0 | DOWNSHIFT | 40 | 0 |
+    | 0, 1 | UPSHIFT | 70 | 100 |
+    | 1, 0 | DIGITAL_HANDBRAKE | 1 | 100 |
 
-    Group 0 is the sequential shifter. It holds **two** bands, one per shift
-    direction. Group 1 is the digital handbrake. It holds **one** band. A
-    request for a band that does not exist (e.g. `(1,1)`) returns error
-    `0x2a`.
+    Sensitivity interpolates from exit toward entry, then scales to
+    0..65535 with rounding. At 50%, the wire entry/exit pairs are
+    `3333 0000`, `d999 ffff`, and `8147 ffff`. The old claim that G HUB
+    overflowed above 69% arose from decoding these pairs as signed LE32.
 
-    G Hub's scales are both linear in the 1-100 range its UI accepts (it
-    refuses 0):
+    All three bands read disabled after the earlier persistent saves.
+    Writing only `fn5 [axis,band,1]` restored both shift buttons and the
+    digital handbrake, verified by evdev press/release events. No threshold,
+    USB, kernel, or OS change was needed. Saving enabled bands, waiting for
+    completion, and reloading preserved parameters and enabled status.
+    After a subsequent Linux reboot, all three enabled flags and parameter
+    pairs survived; evdev press/release events for all three buttons were
+    verified again. ACK/reload alone would not have proved that result.
 
-    - **shift**: `+/- pct * 0.008` of full scale, written to BOTH of group 0's
-      bands, symmetric about centre. The slider therefore spans 80% of the
-      lever's travel, not all of it.
-    - **handbrake**: `pct * 944.64` in the same units, negative, group 1
-      band 0.
+    Standalone actuation writes now use correct entry/exit fields, enable
+    each band, and verify status. The UI save action remains disabled until
+    its full workflow has cold-boot coverage; the ACK-only helper is removed.
+    Actuation saves do not include the analog curve.
 
-    **G Hub overflows here.** The handbrake scale exceeds 16 bits above about
-    69%, and G Hub truncates. It writes 75% as `5312` rather than `70848`,
-    a point far SHORTER than 50%. That wraparound makes a captured sweep
-    look non-monotonic and undecodable until you spot it. The wheel itself
-    accepts the full 32-bit value (`-94464` stored and read back verbatim).
-    So this driver writes the true value and stays monotonic. Above ~69%,
-    our behaviour and G Hub's will not agree.
+    The same format holds through an RS50 base. The G HUB captures of
+    2026-07-28 (`dev/captures/2026-07-28_shifter_*.pcapng`) show `fn3`
+    writes of `199a 0000` / `eccc ffff` at 25%, `3333 0000` / `d999 ffff`
+    at 50% and `8147 ffff` for the handbrake at 50%, each followed by
+    `fn5 [axis,band,1]`. The kernel driver wrote the old LE32 model until
+    0.43.7 and now writes entry/exit pairs and the enable.
 
-    The firmware validates nothing. It stored `+/-2000000000` without
-    complaint. So there is no range to discover by probing, and a bad value
-    is not rejected.
   - **`0x1B30` DEVICE_MODE** - also unique to this sub-device. Same
     first-party naming source as `0x80B1`.
 

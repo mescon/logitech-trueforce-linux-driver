@@ -393,7 +393,7 @@ fn draw_settings<S: SysfsIo>(buf: &mut Buffer, app: &App<S>, area: Rect) {
     // wheel) is exactly what Request 2 wants visible even with nothing
     // connected: the app should open showing what was detected, or that
     // nothing was, not hide that behind a generic placeholder.
-    if app.no_wheel && app.category() != Category::Info {
+    if app.no_wheel && app.category() != Category::Info && app.category() != Category::Accessory {
         Paragraph::new(no_wheel_lines(app))
             .wrap(Wrap { trim: false })
             .block(pane_block("Settings", app.focus == Focus::Content))
@@ -2432,4 +2432,3 @@ mod tests {
         );
     }
 }
-
