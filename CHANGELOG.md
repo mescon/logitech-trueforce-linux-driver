@@ -7,6 +7,10 @@ the contract is "it works on RS50 and G Pro as listed here".
 
 ## Unreleased
 
+**The number box beside a slider fits three digits.** At 100 the box was too
+narrow, and its down arrow was drawn outside it, against the unit. The box is
+wider now.
+
 **Forza Horizon 6 gets simulated TrueForce.** `logi-tf-sim` reads the game's
 Data Out telemetry and turns engine speed, throttle, gear changes and rumble
 strips into haptics, beside the game's own force feedback. In the game, open
