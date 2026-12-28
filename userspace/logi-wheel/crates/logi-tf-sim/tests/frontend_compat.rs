@@ -69,6 +69,7 @@ fn full_config() -> Config {
         codemasters_port: 30500,
         pcars_port: 5607,
         beamng_port: 4445,
+        forza_horizon_6_port: 20783,
         relay_port: 20780,
         g923_stream_without_ffb_mirror: false,
         follow_game_gain: true,
@@ -121,6 +122,7 @@ fn frontend_edits_survive_this_crates_reader_and_keep_the_ports() {
     assert_eq!(seen.pitch_pct, 120);
     assert!(seen.leds);
     assert_eq!(seen.codemasters_port, 30500, "port keys the front-end never models survive");
+    assert_eq!(seen.forza_horizon_6_port, 20783);
     // The effects layer is likewise not modelled by the front-end yet. Its
     // keys must survive a front-end session untouched, or a user who tuned
     // the mix by hand loses it the first time they move a slider.
