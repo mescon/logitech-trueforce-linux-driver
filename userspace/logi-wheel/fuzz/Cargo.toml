@@ -49,6 +49,12 @@ test = false
 doc = false
 
 [[bin]]
+name = "forza_horizon_6_parse"
+path = "fuzz_targets/forza_horizon_6_parse.rs"
+test = false
+doc = false
+
+[[bin]]
 name = "beamng_parse"
 path = "fuzz_targets/beamng_parse.rs"
 test = false
