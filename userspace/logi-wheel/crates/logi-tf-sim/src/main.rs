@@ -24,11 +24,11 @@ usage: logi-tf-sim             run the daemon (listens for telemetry)
 The daemon listens passively on UDP for Codemasters/EA telemetry
 (DiRT Rally 2.0 and friends, modern F1, and EA Sports WRC, all on
 port 20777), Project CARS 2 / Automobilista 2 telemetry (port 5606),
-BeamNG OutGauge (port 4444), and the shared-memory telemetry relay
-format (port 20780; for sims such as iRacing that publish telemetry
-through a Windows SDK instead of UDP, see
+BeamNG OutGauge (port 4444), Forza Horizon 6 Data Out (port 20782),
+and the shared-memory telemetry relay format (port 20780; for sims such
+as iRacing that publish telemetry through a Windows SDK instead of UDP, see
 dev/docs/shared-memory-telemetry-plan.md for the relay this listens
-for), and streams while telemetry flows. Enable UDP telemetry in the
+for). It streams while telemetry flows. Enable UDP telemetry in the
 game's settings.
 
 WARNING: --sweep drives the wheel with real haptic force. Hold the rim.
@@ -49,11 +49,12 @@ config: ~/.config/logi-wheel/tf-sim.conf (key=value)
   default 0, never), leds.shift_flash_rate=1-10 (flashes per second;
   default 4); the three percentages take one decimal, e.g. 93.5,
   port.codemasters=, port.pcars=,
-  port.beamng=, port.relay=, game.<id>.enabled=0|1, game.<id>.intensity=0-100,
+  port.beamng=, port.forza_horizon_6=, port.relay=,
+  game.<id>.enabled=0|1, game.<id>.intensity=0-100,
   g923.ffb_invert=0|1 (G923 FFB-mirror sign, hardware-calibrated; default
   1/inverted, set 0 only if your unit pushes the wrong way)
   (game ids: dirt-rally-2, codemasters, ams2-pcars2, f1, beamng, ea-wrc,
-  relay)";
+  relay, forza-horizon-6)";
 
 /// Parsed `capture` subcommand arguments.
 #[derive(Debug, PartialEq, Eq, Clone)]

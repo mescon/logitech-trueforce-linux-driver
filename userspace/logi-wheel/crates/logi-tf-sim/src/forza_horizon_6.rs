@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! Forza Horizon 6 Data Out telemetry (324-byte, little-endian format).
+//!
+//! Offsets follow Forza Support's May 2026 Data Out specification. The
+//! additional CarGroup/Smashable fields distinguish this packet from older
+//! Forza formats, so we never guess based on a shorter packet.
+
+use crate::telemetry::Telemetry;
+
+pub const DEFAULT_PORT: u16 = 20782;
+pub const PACKET_LEN: usize = 324;
+pub const ID: &str = "forza-horizon-6";
+
+fn f32_at(packet: &[u8], offset: usize) -> f32 {
+    f32::from_le_bytes(packet[offset..offset + 4].try_into().unwrap())
+}
+
+fn i32_at(packet: &[u8], offset: usize) -> i32 {
+    i32::from_le_bytes(packet[offset..offset + 4].try_into().unwrap())
+}
+
+/// Decode only active driving samples. A menu packet carries a timestamp
+/// but zero vehicle data; passing it to the synthesizer would start or keep
+/// a stream open for a game that is not driving.
+pub fn parse(packet: &[u8]) -> Option<(&'static str, Telemetry)> {
+    if packet.len() != PACKET_LEN || i32_at(packet, 0) != 1 {
+        return None;
+    }
+    let max_rpm = f32_at(packet, 8);
+    let rpm = f32_at(packet, 16);
+    let speed = f32_at(packet, 256);
+    if !max_rpm.is_finite() || !(500.0..=30_000.0).contains(&max_rpm)
+        || !rpm.is_finite() || !(0.0..=max_rpm * 2.0).contains(&rpm)
+        || !speed.is_finite() || speed.abs() > 300.0
+    {
+        return None;
+    }
+
+    // Forza's gear byte uses 0=reverse, 1=neutral, 2=first, and so on.
+    // Keep the signed telemetry convention (-1, 0, 1, ...) used by the
+    // other decoders. The captured FH6 drive included 0, 1, 2 and 3.
+    let gear = (packet[319] as i16 - 1).clamp(-1, i8::MAX as i16) as i8;
+    let on_rumble_strip = [116, 120, 124, 128]
+        .into_iter()
+        .any(|offset| i32_at(packet, offset) == 1);
+    let surface_roughness = if on_rumble_strip {
+        [148, 152, 156, 160]
+            .into_iter()
+            .map(|offset| f32_at(packet, offset))
+            .filter(|v| v.is_finite())
+            .fold(0.0f32, f32::max)
+            .clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+
+    Some((ID, Telemetry {
+        rpm,
+        max_rpm,
+        throttle: f32::from(packet[315]) / 255.0,
+        speed,
+        gear,
+        brake: f32::from(packet[316]) / 255.0,
+        clutch: f32::from(packet[317]) / 255.0,
+        surface_roughness,
+        ..Default::default()
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn packet() -> Vec<u8> {
+        let mut p = vec![0; PACKET_LEN];
+        p[0..4].copy_from_slice(&1i32.to_le_bytes());
+        p[8..12].copy_from_slice(&8000f32.to_le_bytes());
+        p[16..20].copy_from_slice(&4000f32.to_le_bytes());
+        p[256..260].copy_from_slice(&25f32.to_le_bytes());
+        p[315] = 128;
+        p[316] = 64;
+        p[317] = 32;
+        p[319] = 3;
+        p
+    }
+
+    #[test]
+    fn decodes_driving_values_at_documented_offsets() {
+        let (_, t) = parse(&packet()).unwrap();
+        assert_eq!(t.rpm, 4000.0);
+        assert_eq!(t.max_rpm, 8000.0);
+        assert_eq!(t.speed, 25.0);
+        assert_eq!(t.gear, 2);
+        assert_eq!(t.throttle, 128.0 / 255.0);
+        assert_eq!(t.brake, 64.0 / 255.0);
+        assert_eq!(t.clutch, 32.0 / 255.0);
+    }
+
+    #[test]
+    fn menu_and_wrong_format_do_not_start_haptics() {
+        let mut p = packet();
+        p[0..4].copy_from_slice(&0i32.to_le_bytes());
+        assert!(parse(&p).is_none());
+        p[0..4].copy_from_slice(&1i32.to_le_bytes());
+        p.truncate(PACKET_LEN - 1);
+        assert!(parse(&p).is_none());
+    }
+
+    #[test]
+    fn road_roughness_requires_a_rumble_strip_flag() {
+        let mut p = packet();
+        p[148..152].copy_from_slice(&0.75f32.to_le_bytes());
+        assert_eq!(parse(&p).unwrap().1.surface_roughness, 0.0);
+        p[116..120].copy_from_slice(&1i32.to_le_bytes());
+        assert_eq!(parse(&p).unwrap().1.surface_roughness, 0.75);
+    }
+
+    #[test]
+    fn invalid_vehicle_values_are_rejected() {
+        let mut p = packet();
+        p[16..20].copy_from_slice(&f32::NAN.to_le_bytes());
+        assert!(parse(&p).is_none());
+    }
+}

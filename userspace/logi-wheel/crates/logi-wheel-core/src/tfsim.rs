@@ -625,7 +625,7 @@ fn daemon_recognises(key: &str, raw: &str) -> bool {
         "leds.shift_flash_rate" => {
             raw.trim().parse::<u8>().is_ok_and(|v| SHIFT_FLASH_RATE_RANGE.contains(&v))
         }
-        "port.codemasters" | "port.pcars" | "port.beamng" | "port.relay" => {
+        "port.codemasters" | "port.pcars" | "port.beamng" | "port.forza_horizon_6" | "port.relay" => {
             raw.parse::<u16>().is_ok()
         }
         _ => {

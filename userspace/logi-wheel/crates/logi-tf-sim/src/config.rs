@@ -28,7 +28,8 @@
 //!   level: it sets how far the road is quieted with the wheels off the
 //!   ground. See [`crate::effects`].
 //! - `port.codemasters` (also serves modern F1 and EA Sports WRC),
-//!   `port.pcars`, `port.beamng`, `port.relay`: UDP listen ports
+//!   `port.pcars`, `port.beamng`, `port.forza_horizon_6`, `port.relay`:
+//!   UDP listen ports
 //! - `game.<id>.enabled` (0/1), `game.<id>.intensity` (0-100)
 //! - `g923.ffb_invert` (0/1): sign flag for the G923 FFB mirror (see
 //!   [`crate::g923::Sign`]); hardware-calibrated on a c266, defaults to 1
@@ -42,7 +43,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use crate::error::{Error, Result};
-use crate::{beamng, codemasters, pcars, relay};
+use crate::{beamng, codemasters, forza_horizon_6, pcars, relay};
 
 /// First line of every saved file.
 pub const FILE_HEADER: &str = "# logi-tf-sim configuration";
@@ -144,6 +145,8 @@ pub struct Config {
     pub pcars_port: u16,
     /// BeamNG OutGauge listen port.
     pub beamng_port: u16,
+    /// Forza Horizon 6 Data Out listen port.
+    pub forza_horizon_6_port: u16,
     /// Shared-memory telemetry relay listen port (see [`crate::relay`]).
     pub relay_port: u16,
     /// Whether the synthesized haptics follow the running game's own
@@ -227,6 +230,7 @@ impl Default for Config {
             codemasters_port: codemasters::DEFAULT_PORT,
             pcars_port: pcars::DEFAULT_PORT,
             beamng_port: beamng::DEFAULT_PORT,
+            forza_horizon_6_port: forza_horizon_6::DEFAULT_PORT,
             relay_port: relay::DEFAULT_PORT,
             follow_game_gain: true,
             screen: false,
@@ -443,6 +447,10 @@ fn apply_line(cfg: &mut Config, key: &str, raw: &str) -> bool {
             let Ok(v) = raw.parse::<u16>() else { return false };
             cfg.beamng_port = v;
         }
+        "port.forza_horizon_6" => {
+            let Ok(v) = raw.parse::<u16>() else { return false };
+            cfg.forza_horizon_6_port = v;
+        }
         "port.relay" => {
             let Ok(v) = raw.parse::<u16>() else { return false };
             cfg.relay_port = v;
@@ -590,6 +598,7 @@ impl Config {
         out.push_str(&format!("port.codemasters={}\n", self.codemasters_port));
         out.push_str(&format!("port.pcars={}\n", self.pcars_port));
         out.push_str(&format!("port.beamng={}\n", self.beamng_port));
+        out.push_str(&format!("port.forza_horizon_6={}\n", self.forza_horizon_6_port));
         out.push_str(&format!("port.relay={}\n", self.relay_port));
         out.push_str(&format!("effects={}\n", u8::from(self.effects)));
         for id in crate::effects::EffectId::ALL {
@@ -652,6 +661,7 @@ mod tests {
         assert_eq!(cfg.codemasters_port, 20777);
         assert_eq!(cfg.pcars_port, 5606);
         assert_eq!(cfg.beamng_port, 4444);
+        assert_eq!(cfg.forza_horizon_6_port, 20782);
         assert_eq!(cfg.relay_port, 20780);
         assert!(cfg.g923_ffb_invert, "the FFB mirror sign defaults inverted (hardware-calibrated on a c266)");
     }
@@ -691,6 +701,7 @@ mod tests {
             codemasters_port: 30500,
             pcars_port: 5607,
             beamng_port: 4445,
+            forza_horizon_6_port: 20783,
             relay_port: 20781,
             g923_stream_without_ffb_mirror: false,
             follow_game_gain: true,
@@ -710,6 +721,7 @@ mod tests {
         assert!(text.contains("leds.shift_flash=97.1\n"));
         assert!(text.contains("leds.shift_flash_rate=7\n"));
         assert!(text.contains("port.relay=20781\n"));
+        assert!(text.contains("port.forza_horizon_6=20783\n"));
         assert!(text.contains("g923.ffb_invert=1\n"));
         assert!(text.contains("game.dirt-rally-2.intensity=80\n"));
     }
