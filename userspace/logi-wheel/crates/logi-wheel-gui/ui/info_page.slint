@@ -471,12 +471,12 @@ export component InfoPage inherits Rectangle {
         // scroll, instead of silently accepting the mouse wheel with no
         // sign there is more below; at the default window size everything
         // fits and the scrollbar stays out of the way (`as-needed`
-        // policy, the widget's default). `viewport-width` is pinned to
+        // policy, the widget's default). `content-width` is pinned to
         // the visible width so nothing ever scrolls sideways.
         if root.available: ScrollView {
             vertical-stretch: 1;
-            viewport-width: self.visible-width;
-            viewport-height: max(monitor-column.preferred-height, self.height);
+            content-width: self.visible-width;
+            content-height: max(monitor-column.preferred-height, self.height);
 
             monitor-column := VerticalLayout {
                 spacing: Theme.gutter;

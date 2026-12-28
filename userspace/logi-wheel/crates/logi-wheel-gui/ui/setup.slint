@@ -507,7 +507,7 @@ export component Setup inherits Rectangle {
         // fills the full content width.
         ScrollView {
             vertical-stretch: 1;
-            viewport-width: self.visible-width;
+            content-width: self.visible-width;
             vertical-scrollbar-policy: always-on;
 
             VerticalLayout {
@@ -1429,7 +1429,7 @@ export component Setup inherits Rectangle {
                     }
                     ScrollView {
                         height: min(140px, picker.preferred-height);
-                        viewport-width: self.visible-width;
+                        content-width: self.visible-width;
                         picker := VerticalLayout {
                             spacing: 2px;
                             for g[i] in root.addable-games: Rectangle {

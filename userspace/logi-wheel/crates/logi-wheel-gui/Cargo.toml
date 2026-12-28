@@ -6,11 +6,11 @@ license = "GPL-3.0-or-later"
 rust-version = "1.92"
 
 [dependencies]
-slint = "1.17"
+slint = "1.19"
 logi-wheel-core = { path = "../logi-wheel-core" }
 # Only for the Test page's evdev force-feedback ioctls (EVIOCSFF/EVIOCRMFF/EVIOCGBIT)
 # and the non-blocking open flag; already present in the workspace tree.
 libc = "0.2"
 
 [build-dependencies]
-slint-build = "1.17"
+slint-build = "1.19"
