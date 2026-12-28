@@ -250,7 +250,8 @@ Everything below is built from this repository:
   display in games with no native TrueForce. It uses the game's own UDP
   telemetry (car data the game sends out over the network). It auto-detects
   the supported games (DiRT Rally 2.0 and the classic Codemasters format,
-  Automobilista 2 / Project CARS 2, F1, BeamNG.drive and EA Sports WRC).
+  Automobilista 2 / Project CARS 2, F1, BeamNG.drive, EA Sports WRC and
+  Forza Horizon 6).
   Enable and tune it per game from the Setup page.
 
 - **libtrueforce** lets native Linux apps drive TrueForce without Wine. It is
@@ -546,7 +547,7 @@ the wheel you actually have, and applies it. That means the raw-HID setting
 only where that wheel wants it, and the `logi-ffb` proxy for DirectInput
 games. It also means the simulated-TrueForce daemon, and the telemetry relay
 inside the game's Proton prefix for the sims that need one. Games with their own TrueForce keep it and
-get nothing layered on top. It knows 29 titles by their Steam appid (Steam's
+get nothing layered on top. It knows 30 titles by their Steam appid (Steam's
 number for a game), and you can teach it others. Full details, including how
 to add a game yourself, are in [docs/LAUNCH_OPTIONS.md](docs/LAUNCH_OPTIONS.md).
 

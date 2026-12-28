@@ -7,6 +7,15 @@ the contract is "it works on RS50 and G Pro as listed here".
 
 ## Unreleased
 
+**Forza Horizon 6 gets simulated TrueForce.** `logi-tf-sim` reads the game's
+Data Out telemetry and turns engine speed, throttle, gear changes and rumble
+strips into haptics, beside the game's own force feedback. In the game, open
+Settings, then HUD and Gameplay, set Data Out to On, the IP address to
+127.0.0.1 and the port to 20782, and launch with `logi-launch %command%`. The
+game has its own row and switch on the Setup page. The port is
+`port.forza_horizon_6` in the daemon's configuration. Tested on a G923 Xbox
+edition only, where it needs the module option `g923_xbox_dd_engine=1` (#185).
+
 **Interleaved force-feedback updates no longer build an unbounded G923 queue.**
 The HID++ worker replaces a pending update for the same effect even when other
 effects have commands between them, while preserving each effect's command

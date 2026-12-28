@@ -822,7 +822,8 @@ pub fn set_game_intensity_in(path: &Path, id: &str, intensity: u8) -> Result<(),
 /// documented in tf-sim's own `--help` (`dirt-rally-2` and the `codemasters`
 /// family from the Codemasters classic parser, `ams2-pcars2` from the
 /// Project CARS 2 / Automobilista 2 parser, `f1` from the modern F1 parser,
-/// `beamng` from the OutGauge parser, `ea-wrc` from the WRC parser). A
+/// `beamng` from the OutGauge parser, `ea-wrc` from the WRC parser,
+/// `forza-horizon-6` from the Forza Horizon 6 Data Out parser). A
 /// front-end's live per-game cell must key off one of these: `game.<id>.*`
 /// for anything else is a key the daemon would never read. Mirrored here
 /// because the front-ends cannot link the tf-sim crate (a GPL-2.0-only /
@@ -835,6 +836,7 @@ pub const DAEMON_GAME_IDS: &[&str] = &[
     "f1",
     "beamng",
     "ea-wrc",
+    "forza-horizon-6",
     // Shared-memory and plugin sources, each carrying its own id on the
     // relay wire so a truck sim and a GT car do not share one intensity.
     // `relay` remains the fallback for a sender this build does not know.
@@ -866,6 +868,7 @@ pub fn game_id_for_title(title: &str) -> Option<&'static str> {
         "dirt 4" => Some("codemasters"),
         "automobilista 2" | "project cars 2" => Some("ams2-pcars2"),
         "beamng.drive" => Some("beamng"),
+        "forza horizon 6" => Some("forza-horizon-6"),
         "f1 22" | "f1 23" | "f1 24" | "f1 25" => Some("f1"),
         "ea sports wrc" | "ea sports™ wrc" => Some("ea-wrc"),
         _ => None,
@@ -1247,6 +1250,8 @@ mod tests {
         assert_eq!(game_id_for_title("Project CARS 2"), Some("ams2-pcars2"));
         assert_eq!(game_id_for_title("DiRT 4"), Some("codemasters"), "family id via classic parser");
         assert_eq!(game_id_for_title("BeamNG.drive"), Some("beamng"));
+        assert_eq!(game_id_for_title("Forza Horizon 6"), Some("forza-horizon-6"));
+        assert_eq!(game_id_for_title("Forza Horizon 5"), None, "the predecessor has no decoder");
         assert_eq!(game_id_for_title("F1 24"), Some("f1"));
         assert_eq!(game_id_for_title("F1 22"), Some("f1"), "every modern F1 shares one id");
         assert_eq!(game_id_for_title("EA SPORTS WRC"), Some("ea-wrc"), "Steam's casing");
@@ -1257,7 +1262,7 @@ mod tests {
         // Every id the mapping can produce must be one the daemon reads.
         for title in [
             "Dirt Rally 2.0", "DiRT 4", "Automobilista 2", "Project CARS 2", "BeamNG.drive",
-            "F1 24", "EA SPORTS WRC",
+            "F1 24", "EA SPORTS WRC", "Forza Horizon 6",
         ] {
             let id = game_id_for_title(title).unwrap();
             assert!(DAEMON_GAME_IDS.contains(&id), "{title} maps to unknown id {id}");

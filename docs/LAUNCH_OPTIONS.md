@@ -38,7 +38,7 @@ it:
 A game that needs none of this gets none of it. So leaving the line in place
 costs nothing.
 
-It knows 29 titles by their Steam appid. A game it does not know still gets
+It knows 30 titles by their Steam appid. A game it does not know still gets
 the daemon. That is all the UDP-telemetry games need. (UDP is a simple
 network protocol. The game sends packets to a port.) You can also describe
 the game yourself (see [Teaching it a new game](#teaching-it-a-new-game)).
@@ -468,7 +468,7 @@ reads. The native FFB and SDK TrueForce paths are unaffected.
 logi-wheel --launch-plan --list
 ```
 
-This prints all 30 titles the registry knows. For each, it shows the name to
+This prints all 31 titles the registry knows. For each, it shows the name to
 pass to `--game`, the Steam appid, and what the title resolves to **on the
 wheel you have attached**. The same command with an appid instead of
 `--list` shows one game's answer. That is what `logi-launch` itself asks
@@ -538,7 +538,7 @@ nothing ambiguous to resolve, and nothing to pass.
 
 ## Teaching it a new game
 
-`logi-launch` knows 29 titles by Steam appid. For anything else, or to
+`logi-launch` knows 30 titles by Steam appid. For anything else, or to
 override what it decides, write a line in
 `~/.config/logi-wheel/games.conf`:
 

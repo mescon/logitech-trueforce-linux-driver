@@ -389,7 +389,7 @@ mod tests {
     /// A UDP game needs neither helper: the daemon hears it directly.
     #[test]
     fn a_udp_game_needs_no_helper_at_all() {
-        for id in ["dirt-rally-2", "codemasters", "ams2-pcars2", "f1", "beamng", "ea-wrc"] {
+        for id in ["dirt-rally-2", "codemasters", "ams2-pcars2", "f1", "beamng", "ea-wrc", "forza-horizon-6"] {
             assert!(!needs_relay(id), "{id} is heard over UDP");
             assert!(!needs_scs_plugin(id), "{id} is heard over UDP");
         }
