@@ -5,7 +5,21 @@ changes to the sysfs surface, minor versions add supported wheels or
 new attributes, patch versions are bug fixes and documentation. Pre-1.0
 the contract is "it works on RS50 and G Pro as listed here".
 
-## Unreleased
+## 0.43.8 - 2026-12-30
+
+**Assetto Corsa EVO and Competizione no longer stutter under the launcher.**
+Wine's input thread keeps the wheel's lock for as long as reports are queued,
+and a game that polls the wheel from its physics thread stalled behind it,
+for up to 0.3 seconds at a time. The file `logi-launch` places beside these
+games now does the polling on a thread of its own and answers the game from
+its last good copy, which is a few milliseconds old at most. One of two
+testers on EVO still sees a rare, brief freeze of the steering position; the
+log now records each such moment so it can be found. `LOGI_POLL_CACHE=0`
+switches the change off (#121, #74).
+
+**Security fixes in a dependency.** `zbus` moves to 5.19.2 and `zvariant` to
+5.15.2 for RUSTSEC-2026-0724, RUSTSEC-2026-0740 and RUSTSEC-2026-0741, and the GUI toolkit Slint moves from 1.17 to 1.19, which
+removes two more advisories from the ignore list.
 
 **The number box beside a slider fits three digits.** At 100 the box was too
 narrow, and its down arrow was drawn outside it, against the unit. The box is
@@ -25,6 +39,10 @@ The HID++ worker replaces a pending update for the same effect even when other
 effects have commands between them, while preserving each effect's command
 order. This prevents stale feedback from arriving long after a game changes
 surface or enters a menu.
+
+Thanks to StonyTark1117 for the Forza Horizon 6 decoder and the queue fix,
+and to simonr2k4 and Lorenzoo78 for the captures and the test drives that
+found and confirmed the stutter fix.
 
 ## 0.43.7 - 2026-12-26
 

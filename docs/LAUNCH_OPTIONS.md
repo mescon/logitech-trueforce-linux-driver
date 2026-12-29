@@ -475,7 +475,7 @@ wheel you have attached**. The same command with an appid instead of
 `--list` shows one game's answer. That is what `logi-launch` itself asks
 for.
 
-Titles that do not run on Linux at all (the Forza games, Gran Turismo 7) say
+Titles that do not run on Linux at all (Forza Motorsport (2023), Gran Turismo 7) say
 so and get no recipe. Advice nobody can test is not offered.
 
 ## Naming a game it does not recognise

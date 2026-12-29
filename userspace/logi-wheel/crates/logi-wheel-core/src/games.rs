@@ -961,15 +961,18 @@ pub const GAMES: &[GameCompat] = &[
     },
     GameCompat {
         // Community-sourced, not first-party tested: ProtonDB rates FH5
-        // Platinum and it has been Steam Deck Verified since 2022, online
-        // play included, which contradicts the old "not reliably on Linux
-        // (anti-cheat)" row. Plan-safe either way: the recipe is a
-        // plain-FFB no-op (no hidraw, no shim, no relay).
+        // Gold over 911 reports (2026-12-30) and it has been Steam Deck
+        // Verified since 2022, online play included, which contradicts
+        // the old "not reliably on Linux (anti-cheat)" row. Plan-safe
+        // either way: the recipe is a plain-FFB no-op (no hidraw, no
+        // shim, no relay). The game has a Data Out setting like Forza
+        // Horizon 6, but nobody has checked its packet against our
+        // decoder, so it counts as a source without a parser.
         name: "Forza Horizon 5",
         linux: Linux::Proton,
         ffb: Ffb::NativeEvdev,
         native_trueforce: Support::No,
-        simulated_tf: SimTf::No,
+        simulated_tf: SimTf::PossibleWithParser,
         setup: "Plain force feedback.",
         confidence: Confidence::Documented,
     },

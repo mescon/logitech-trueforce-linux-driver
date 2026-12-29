@@ -141,7 +141,7 @@ the app's Setup page afterwards.
 | EA Sports F1 (F1 22-25) | supported today |
 | EA Sports WRC | supported today |
 | Euro Truck Simulator 2 | supported today |
-| Forza Horizon 5 | no usable telemetry |
+| Forza Horizon 5 | possible, needs a telemetry parser first |
 | Forza Horizon 6 | supported today |
 | GRID (2019) | supported today |
 | GRID Legends | supported today |

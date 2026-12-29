@@ -51,7 +51,9 @@ until the last round.
   root-caused the 90 degree steering lock: the TrueForce SDK looking for a
   G HUB that does not exist under Proton. The stutter report and USB
   capture in [#121](../../issues/121) started the hardware session that
-  found the SDK proxy silently blocking ACC and AC EVO.
+  found the SDK proxy silently blocking ACC and AC EVO. His thread stack
+  captures from that issue then named the lock the game was waiting on,
+  which is what the stutter fix in 0.43.8 removes.
 - **[pokesl0w](https://github.com/pokesl0w)** - the first confirmed Steam
   Deck install, and the G923 Xbox edition's button and pedal layouts,
   captured button by button from his own wheel ([#68](../../issues/68)).
@@ -132,7 +134,9 @@ until the last round.
   the logs from 0.43.2 showing that edition shares the Xbox edition's
   product id in PC mode, which 0.43.3 corrected.
 - **[Lorenzoo78](https://github.com/Lorenzoo78)** - the Assetto Corsa EVO
-  stutter report under the launcher ([#74](../../issues/74)).
+  stutter report under the launcher ([#74](../../issues/74)), and the
+  captures and test drives that confirmed its fix in 0.43.8
+  ([#121](../../issues/121)).
 - **[matthiasvegh](https://github.com/matthiasvegh)** - twelve issues and
   the most thorough reporting the project has had: rotation range having no
   effect ([#10](../../issues/10)), inverted force feedback
@@ -203,7 +207,9 @@ settings page for an RS Shifter & Handbrake on its own USB cable
 ([#176](../../pull/176), [#177](../../pull/177)), then found on their own
 shifter that the trigger points were being read in the wrong byte format,
 and sent the correction that also fixed the kernel driver's copy of the
-mistake ([#179](../../pull/179)).
+mistake ([#179](../../pull/179)). Then a fix for force-feedback updates
+piling up in the G923's queue ([#183](../../pull/183)) and the Forza
+Horizon 6 telemetry decoder ([#185](../../issues/185)).
 
 Upstream projects this driver is built on are credited in the
 [README](README.md#acknowledgments).
