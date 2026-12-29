@@ -1381,17 +1381,35 @@ class DeviceWrap : public IDirectInputDevice8W {
 	void cache_loop(void)
 	{
 		BYTE tmp[sizeof(m_state)];
+		// A refresh that leaves the game with a state older than this is
+		// logged with where the time went: a late wake-up is the
+		// scheduler, a slow poll or read is Wine's lock. The first
+		// CACHE_SLOW_LINES are written out, the rest only counted.
+		const double slow_ms = 4.0;
+		const long CACHE_SLOW_LINES = 400;
+		LARGE_INTEGER freq, last, t0, t1, t2;
+		long slow = 0;
+		double worst = 0.0;
+		ULONGLONG next_summary = GetTickCount64() + 30000;
+		QueryPerformanceFrequency(&freq);
+		QueryPerformanceCounter(&last);
 		// The wait is the pacing: one refresh a millisecond.
 		while (WaitForSingleObject(m_cache_stop, 1) == WAIT_TIMEOUT) {
 			EnterCriticalSection(&m_cache_lock);
 			DWORD size = m_state_size;
 			LONG gen = m_cache_gen;
 			LeaveCriticalSection(&m_cache_lock);
-			if (!size)
-				continue;	// the game has not read with this format yet
+			if (!size) {
+				// the game has not read with this format yet
+				QueryPerformanceCounter(&last);
+				continue;
+			}
 			// These two are where the wait on Wine's lock now happens.
+			QueryPerformanceCounter(&t0);
 			HRESULT poll_hr = m_real->Poll();
+			QueryPerformanceCounter(&t1);
 			HRESULT hr = m_real->GetDeviceState(size, tmp);
+			QueryPerformanceCounter(&t2);
 			EnterCriticalSection(&m_cache_lock);
 			if (gen == m_cache_gen) {
 				m_cache_valid = SUCCEEDED(poll_hr) && SUCCEEDED(hr);
@@ -1402,6 +1420,23 @@ class DeviceWrap : public IDirectInputDevice8W {
 				}
 			}
 			LeaveCriticalSection(&m_cache_lock);
+			double k = 1000.0 / (double)freq.QuadPart;
+			double age = (double)(t2.QuadPart - last.QuadPart) * k;
+			if (age >= slow_ms) {
+				if (age > worst)
+					worst = age;
+				if (slow++ < CACHE_SLOW_LINES)
+					say("state cache: state was %.1f ms old (wake %.1f, poll %.1f, read %.1f)",
+					    age, (double)(t0.QuadPart - last.QuadPart) * k,
+					    (double)(t1.QuadPart - t0.QuadPart) * k,
+					    (double)(t2.QuadPart - t1.QuadPart) * k);
+			}
+			last = t2;
+			ULONGLONG now = GetTickCount64();
+			if (now >= next_summary) {
+				next_summary = now + 30000;
+				say("state cache: %ld slow refreshes so far, worst %.1f ms", slow, worst);
+			}
 		}
 	}
 
