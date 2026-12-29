@@ -21,6 +21,7 @@
 #      Wine translates to /dev/hidrawN on our kernel driver.
 #
 # Usage:
+#   ./tools/install-tf-shim.sh --sdk-sims               Install in the games known to use the SDK
 #   ./tools/install-tf-shim.sh --all-steam              Install in every Steam prefix
 #   ./tools/install-tf-shim.sh --prefix <path>          Install in one prefix
 #   ./tools/install-tf-shim.sh --uninstall              Remove from all Steam prefixes
@@ -251,6 +252,8 @@ usage() {
 	cat <<EOF
 Usage:
   $0 --print-sdk-dir           Print the resolved SDK directory and versions, then exit
+  $0 --sdk-sims                Install into the installed games known to use Logitech's
+                               SDK (ACC, AC EVO, AC Rally), in every Steam library
   $0 --all-steam               Install into every Steam wine prefix, in every Steam
                                library (including libraries on other drives)
   $0 --prefix <path>           Install into a single wine prefix (the .../pfx directory)
@@ -659,13 +662,27 @@ steam_prefixes() {
 	done | awk '!seen[$0]++'
 }
 
-# Parse flags in any order: a mode (--all-steam / --prefix / --uninstall)
+# The Steam appids of the games that load Logitech's SDK: ACC, AC EVO and
+# AC Rally. The same list as setup.sh's, and held to the registry by the
+# same test (logi-wheel-core/tests/shell_appid_sync.rs).
+SDK_SIM_APPIDS="805550 3058630 3917090"
+
+# The prefixes of those games, one per line.
+sdk_sim_prefixes() {
+	local pfx appid
+	steam_prefixes | while IFS= read -r pfx; do
+		appid="$(basename "$(dirname "$pfx")")"
+		case " $SDK_SIM_APPIDS " in *" $appid "*) printf '%s\n' "$pfx" ;; esac
+	done
+}
+
+# Parse flags in any order: a mode (--sdk-sims / --all-steam / --prefix / --uninstall)
 # plus the optional --sdk-dir override.
 MODE=""
 PREFIX_ARG=""
 while [ $# -gt 0 ]; do
 	case "$1" in
-	--all-steam|--uninstall|--print-sdk-dir)
+	--sdk-sims|--all-steam|--uninstall|--print-sdk-dir)
 		MODE="$1"
 		;;
 	--prefix|--uninstall-prefix)
@@ -708,6 +725,21 @@ done
 resolve_sdk_dir
 
 case "$MODE" in
+--sdk-sims)
+	require_sources
+	count=0
+	while IFS= read -r pfx; do
+		[ -n "$pfx" ] || continue
+		install_in_prefix "$pfx"
+		count=$((count+1))
+	done < <(sdk_sim_prefixes)
+	if [ "$count" -eq 0 ]; then
+		echo "none of the games that use Logitech's SDK is installed, so there is nothing to install into"
+		echo "(for another game: $0 --prefix <its pfx directory>)"
+	else
+		echo "installed in $count game prefix(es)"
+	fi
+	;;
 --all-steam)
 	require_sources
 	count=0

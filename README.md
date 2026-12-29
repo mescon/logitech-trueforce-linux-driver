@@ -148,6 +148,7 @@ lsusb | grep -i 046d
 | `c275`, `c276` | RS50 (both editions) | Everything: force feedback, the game's own TrueForce and simulated TrueForce, rev lights, every setting. The Xbox edition plugs in as `c275`. The driver switches it to `c276` automatically. After that it is the same wheel to everything here. Needs `usb_modeswitch` installed. |
 | `c272` | RS50 in compatibility mode, **or** a G PRO of either edition | Same as above. They share this id. Logi Wheel names which one it found. |
 | `c268` | G PRO Racing Wheel (PS/PC) | Same as above. The PS/PC edition has been seen with this id and with `c272`, so the id alone does not say which edition a G PRO is. Its name does. |
+| `c269` | G PRO Racing Wheel (PS/PC) with its platform set to PS5 | Nothing until the platform is changed. Set it to PC in the settings on the wheel's own display, then turn the wheel off and on again. It comes back as `c268`. |
 | `c266`, `c267` | G923 PlayStation edition | Force feedback (no other Linux driver gives this wheel any), simulated TrueForce, rev lights, and the core settings. |
 | `c26d`, `c26e` | G923 Xbox edition | Force feedback and TrueForce, both confirmed on a real unit. Rev lights are implemented and await an owner's confirmation in a game. Needs `usb_modeswitch` installed; see [G923 support](#g923-support). |
 
@@ -249,7 +250,8 @@ Everything below is built from this repository:
   display in games with no native TrueForce. It uses the game's own UDP
   telemetry (car data the game sends out over the network). It auto-detects
   the supported games (DiRT Rally 2.0 and the classic Codemasters format,
-  Automobilista 2 / Project CARS 2, F1, BeamNG.drive and EA Sports WRC).
+  Automobilista 2 / Project CARS 2, F1, BeamNG.drive, EA Sports WRC and
+  Forza Horizon 6).
   Enable and tune it per game from the Setup page.
 
 - **libtrueforce** lets native Linux apps drive TrueForce without Wine. It is
@@ -545,7 +547,7 @@ the wheel you actually have, and applies it. That means the raw-HID setting
 only where that wheel wants it, and the `logi-ffb` proxy for DirectInput
 games. It also means the simulated-TrueForce daemon, and the telemetry relay
 inside the game's Proton prefix for the sims that need one. Games with their own TrueForce keep it and
-get nothing layered on top. It knows 29 titles by their Steam appid (Steam's
+get nothing layered on top. It knows 30 titles by their Steam appid (Steam's
 number for a game), and you can teach it others. Full details, including how
 to add a game yourself, are in [docs/LAUNCH_OPTIONS.md](docs/LAUNCH_OPTIONS.md).
 
@@ -607,6 +609,31 @@ to add a game yourself, are in [docs/LAUNCH_OPTIONS.md](docs/LAUNCH_OPTIONS.md).
   Only the engine layer is hardware-validated so far. If something feels
   wrong, turn that one layer down, and please say so in an issue.
 
+  The rev lights fill as one bar across the whole rev range by default.
+  `leds.mode=shift` in `tf-sim.conf` makes them work like shift lights
+  instead: dark for most of the range, then filling near the top. Four
+  more keys tune it. The first three are in percent of the redline and
+  take one decimal, such as `93.5`:
+
+  | Key | Range | Default | Meaning |
+  |---|---|---|---|
+  | `leds.shift_start` | 50 to 95 | 80 | The first light comes on here. |
+  | `leds.shift_end` | 51 to 100 | 100 | All lights are on from here. Lower it if the wheel fills later than the game's own shift lights. |
+  | `leds.shift_flash` | 0, or 51 to 100 | 0 | All lights flash from here. 0 means never. |
+  | `leds.shift_flash_rate` | 1 to 10 | 4 | How many times a second they flash. |
+
+  So `leds.shift_start=88`, `leds.shift_end=94` and `leds.shift_flash=96`
+  light the first LED at 88% of the redline, all of them at 94%, and flash
+  them from 96%. These are shares of the redline, not the car's own shift
+  point, which the telemetry does not carry. Restart `logi-tf-sim`, or
+  start the game again, after changing any of them.
+
+  Both apps have these on the Setup page, under Simulated TrueForce: the
+  window has switches and sliders, with `-` and `+` buttons that move a
+  value by 0.1%. The terminal app uses `n` (lights on or off), `f` (full
+  bar or shift lights) and `i` (the three percentages on one line, with
+  the flash rate as an optional fourth number, such as `88 93.5 94 6`).
+
   The base's screen can show the car while a session runs, from the same
   telemetry as the rev lights. Turn on the screen switch on the Setup page
   (`screen=1` in `tf-sim.conf`). It shows the gear and the speed by default.
@@ -660,6 +687,18 @@ whatever does not apply. Below, it is in analog-handbrake mode, so the
 handbrake curve is live while the two trigger points are not.
 
 ![logi-wheel-gui RS Shifter and Handbrake settings](docs/images/logi-wheel-accessory.png)
+
+On a G923, or any PC without one of those bases, plug the RS Shifter &
+Handbrake straight into the PC by USB. Both apps then show an **RS Shifter &
+Handbrake** page of its own, with or without a wheel connected (press
+**Refresh** if you plugged it in while the app was open). It has the same
+three settings and a live view of the lever. Storing the trigger points in
+the shifter itself is not offered yet.
+Two limits come from the shifter itself. It does not store the analog
+handbrake curve, which returns to linear when the USB cable is unplugged.
+And it cannot report its sensitivity value, so the page starts at 50 and
+follows what you set. The curve drawn on the page is the one the app
+uploads, not a measurement.
 
 The **RS H-Shifter** works the same way. Plug it into an accessory port on
 the base, and its seven gates and reverse appear as buttons 12 to 20 (button

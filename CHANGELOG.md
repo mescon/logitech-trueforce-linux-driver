@@ -5,6 +5,139 @@ changes to the sysfs surface, minor versions add supported wheels or
 new attributes, patch versions are bug fixes and documentation. Pre-1.0
 the contract is "it works on RS50 and G Pro as listed here".
 
+## Unreleased
+
+**The number box beside a slider fits three digits.** At 100 the box was too
+narrow, and its down arrow was drawn outside it, against the unit. The box is
+wider now.
+
+**Forza Horizon 6 gets simulated TrueForce.** `logi-tf-sim` reads the game's
+Data Out telemetry and turns engine speed, throttle, gear changes and rumble
+strips into haptics, beside the game's own force feedback. In the game, open
+Settings, then HUD and Gameplay, set Data Out to On, the IP address to
+127.0.0.1 and the port to 20782, and launch with `logi-launch %command%`. The
+game has its own row and switch on the Setup page. The port is
+`port.forza_horizon_6` in the daemon's configuration. Tested on a G923 Xbox
+edition only, where it needs the module option `g923_xbox_dd_engine=1` (#185).
+
+**Interleaved force-feedback updates no longer build an unbounded G923 queue.**
+The HID++ worker replaces a pending update for the same effect even when other
+effects have commands between them, while preserving each effect's command
+order. This prevents stale feedback from arriving long after a game changes
+surface or enters a menu.
+
+## 0.43.7 - 2026-12-26
+
+**Shift and handbrake actuation on an RS50 or G PRO base now land where
+G HUB puts them.** `wheel_shift_actuation` and `wheel_handbrake_actuation`
+(the two trigger point sliders on the Pedals page) have encoded their value
+wrongly since 0.21.0: 50 was right, and most other values put the trigger
+somewhere else on the lever's travel. They are now written the way G HUB
+writes them, and a write also switches the trigger on, as G HUB does. A
+higher value fires earlier in the movement. If you tuned either setting by
+feel on an older release, set it again. Thanks to StonyTark1117, whose work
+on the directly connected shifter found the mistake (#179).
+
+**The RS Shifter & Handbrake can be set up when it is plugged straight into
+the PC.** That is how it is used with a G923, which has no accessory port.
+Until now its three settings were only reachable through an RS50 or G PRO
+base. Both apps gain an **RS Shifter & Handbrake** page that appears while
+the shifter is connected by its own USB cable, with or without a wheel: the
+switch position, shift sensitivity, digital handbrake actuation and analog
+handbrake sensitivity, plus a live view of the lever. Storing the trigger
+points in the shifter itself is not offered yet, so a change lasts until
+it loses power. The analog curve returns to linear when it loses
+power, and the shifter cannot report its sensitivity value, so the page
+starts at 50 and follows what you set. The Info / Testing page
+now draws the lever and its mode for either connection. In `logi-wheel`
+the number keys after 4 move up by one (LIGHTSYNC is 6, Profiles 7, Setup
+8). The udev rule gives the desktop user access to the shifter's settings
+interface. Thanks to StonyTark1117 for the work and the hardware testing
+(#175, #176, #177, #179).
+
+**Shift lights in `logi-tf-sim` can be lined up with a game's own.** The
+three points (`leds.shift_start`, `leds.shift_end`, `leds.shift_flash`) now
+take one decimal, since a whole percent of the redline is 80 rpm on an
+8000 rpm engine. A file with whole numbers reads and writes as before. The
+shift flash has its own rate, `leds.shift_flash_rate`, 1 to 10 flashes a
+second with a default of 4; it used to borrow the pit limiter's slower
+rhythm. In the window the sliders show one decimal and have - and +
+buttons for 0.1% steps. In the terminal app the `i` line takes decimals
+and the rate as an optional fourth number. Asked for by 7oxicshadow (#161).
+
+**`setup.sh` no longer stops at the apps step on Fedora and openSUSE.** It
+read rpm's "not owned by any package" answer as a package name, took every
+app built from the checkout as packaged and refused to rebuild it.
+
+**TrueForce files go only into the games that use them.** The shim step
+installed Logitech's SDK files into every Proton prefix in the Steam
+library, and each of those games then showed up on the Setup page as a
+TrueForce game. `install-tf-shim.sh` gains `--sdk-sims`, which installs
+into the prefixes of ACC, AC EVO and AC Rally only; `setup.sh`,
+`dkms-update.sh` and the AUR post-install note use it. `--all-steam` and
+`--prefix` are unchanged. Both reported by 7oxicshadow (#161).
+
+## 0.43.6 - 2026-12-08
+
+**The rev light settings are in both apps.** 0.43.5 added shift lights to
+`logi-tf-sim`, but only as lines in `tf-sim.conf`. The Setup page now has
+them under Simulated TrueForce: rev lights on or off, full bar or shift
+lights, and the three percentages of the redline (first light, all lit,
+flash). In the window they are switches and sliders. In the terminal app
+they are `n`, `f` and `i`, where `i` takes the three values on one line
+such as `88 94 96`.
+
+## 0.43.5 - 2026-12-08
+
+**Unplugging a G923 Xbox no longer crashes the kernel on newer kernels.**
+Kernels with the input fix "destroy force-feedback device on input
+unregistration" (in stable kernels from late 2026, Fedora's 7.3.8 among
+them) free a wheel's force-feedback state earlier than they used to. The
+driver then tried to tear that state down a second time when the wheel was
+unplugged, turned off or unbound, hit a NULL pointer in `hidpp_remove`,
+and left USB stuck until a hard reboot. The driver now sees that the
+kernel has already done the teardown and only lets go of the device.
+Wheels using the classic (0x8123) force feedback path were affected; the
+G923 Xbox is the one confirmed. Found, fixed and tested on hardware by
+grim-visage ([#164](../../issues/164), [#165](../../pull/165)).
+
+**Rev lights can work as shift lights on every wheel.** `LOGI_REV_MODE=shift`
+only ever reached `logi-rpm-bridge`, which runs for a direct-drive wheel
+with the texture merge. On a G923, and in UDP-telemetry games on any
+wheel, `logi-tf-sim` drives the lights and had only the full bar
+([#161](../../issues/161), asked for and tested on a G923 Xbox by
+7oxicshadow). `tf-sim.conf` now takes:
+
+- `leds.mode=shift`: dark for most of the rev range, filling near the top.
+- `leds.shift_start` (50 to 95, default 80): the first light comes on at
+  this percentage of the redline.
+- `leds.shift_end` (51 to 100, default 100): all lights are on from here.
+- `leds.shift_flash` (0, or 51 to 100; default 0, never): all lights
+  flash from here.
+
+These are shares of the redline, not the car's own shift point, which the
+telemetry does not carry. The launcher's log no longer prints
+`revleds=bar` for sessions where `logi-tf-sim` owns the lights, and the
+docs say which setting applies to which wheel.
+
+**A G PRO left on its PS5 platform setting is named.** The PlayStation/PC
+edition enumerates as `046d:c269` while its platform is set to PS5, an id
+nothing binds, so Logi Wheel said no wheel was plugged in. It now says the
+wheel is set to PS5 and what to do: change the platform to PC on the
+wheel, then turn the wheel off and on
+([#159](../../issues/159), worked out by MackDombles).
+
+**The package install no longer ends with a false initramfs warning.**
+With dracut, `logi-wheel-initramfs` regenerated every directory in
+`/lib/modules`, including one left behind by a removed kernel. dracut
+failed on that one and the install reported "could not update the
+initramfs" although every installed kernel had been done. It now builds
+only for kernels that have a kernel image
+([#158](../../issues/158), reported by chili-deluxe).
+
+**serde_json 1.0.157.** Three advisories (RUSTSEC-2026-0649, -0650,
+-0659) were published against the version in the lock file.
+
 ## 0.43.4 - 2026-11-30
 
 **The Fedora package builds its kernel module again on a stock install.**

@@ -7,6 +7,7 @@ pub enum Category {
     Ffb,
     Steering,
     Pedals,
+    Accessory,
     Leds,
     Profiles,
 }
@@ -23,6 +24,7 @@ impl Category {
         Category::Ffb,
         Category::Steering,
         Category::Pedals,
+        Category::Accessory,
         Category::Leds,
         Category::Profiles,
     ];
@@ -35,6 +37,7 @@ impl Category {
             // the one steering axis.
             Category::Steering => "Steering",
             Category::Pedals => "Pedals",
+            Category::Accessory => "RS Shifter & Handbrake",
             Category::Leds => "LIGHTSYNC",
             Category::Profiles => "Profiles / mode",
             // The page carries the live input monitor and the force

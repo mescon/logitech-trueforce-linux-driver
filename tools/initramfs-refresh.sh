@@ -107,9 +107,56 @@ if ! modinfo -n "$MOD" >/dev/null 2>&1; then
 	exit 0
 fi
 
+# True when a kernel image for release $1 is installed. Covers the places
+# the distributions keep it: beside the modules (Fedora, openSUSE), in
+# /boot (Debian, Ubuntu, openSUSE), and in a boot loader specification
+# directory on the EFI partition (systemd-boot installs).
+kernel_installed() {
+	for img in "/lib/modules/$1/vmlinuz" "/lib/modules/$1/vmlinux" \
+		"/lib/modules/$1/Image" "/boot/vmlinuz-$1" "/boot/vmlinux-$1" \
+		"/boot/Image-$1" /boot/efi/*/"$1"/linux /efi/*/"$1"/linux \
+		/boot/*/"$1"/linux; do
+		[ -e "$img" ] && return 0
+	done
+	return 1
+}
+
+# dracut --regenerate-all builds an image for every directory in
+# /lib/modules that has a modules.dep, and a removed kernel can leave such
+# a directory behind (a Debian package in state "rc" does). dracut then
+# fails on it and the whole run reports failure although every installed
+# kernel was done (#158). So go through the directories here and leave out
+# the ones with no kernel image. If no image is found anywhere, the kernels
+# are kept somewhere this script does not know: let dracut decide then.
+dracut_installed_kernels() {
+	found=0
+	for dep in /lib/modules/*/modules.dep; do
+		kver=${dep%/modules.dep}
+		if [ -e "$dep" ] && kernel_installed "${kver##*/}"; then
+			found=1
+		fi
+	done
+	if [ "$found" -eq 0 ]; then
+		dracut --regenerate-all --force
+		return
+	fi
+	rc=0
+	for dep in /lib/modules/*/modules.dep; do
+		[ -e "$dep" ] || continue
+		kver=${dep%/modules.dep}
+		kver=${kver##*/}
+		if kernel_installed "$kver"; then
+			dracut --force --kver "$kver" || rc=1
+		else
+			echo "skipping $kver: no kernel image, the directory is left over from a removed kernel"
+		fi
+	done
+	return "$rc"
+}
+
 echo "regenerating the initramfs with $gen (this takes a moment)"
 case "$gen" in
 	mkinitcpio)      mkinitcpio -P ;;
-	dracut)          dracut --regenerate-all --force ;;
+	dracut)          dracut_installed_kernels ;;
 	initramfs-tools) update-initramfs -u -k all ;;
 esac

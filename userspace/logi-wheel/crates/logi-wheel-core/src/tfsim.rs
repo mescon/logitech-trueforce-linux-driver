@@ -285,6 +285,43 @@ impl WheelChoice {
         [WheelChoice::Auto, WheelChoice::DirectDrive, WheelChoice::G923];
 }
 
+/// Where the shift lights begin, in TENTHS of a percent of the redline
+/// (800 is 80.0%; the file says `80` or `80.5`). Mirrors the daemon's
+/// `leds::SHIFT_START_*` (the crates cannot link; the daemon's
+/// `frontend_compat` test pins the two against each other).
+pub const SHIFT_START_RANGE: std::ops::RangeInclusive<u16> = 500..=950;
+pub const DEFAULT_SHIFT_START: u16 = 800;
+/// Where the shift lights are full, and from where they flash (a flash
+/// of 0 means never). Tenths of a percent, like the start.
+pub const SHIFT_END_RANGE: std::ops::RangeInclusive<u16> = 510..=1000;
+pub const DEFAULT_SHIFT_END: u16 = 1000;
+/// How many times a second the shift lights flash.
+pub const SHIFT_FLASH_RATE_RANGE: std::ops::RangeInclusive<u8> = 1..=10;
+pub const DEFAULT_SHIFT_FLASH_RATE: u8 = 4;
+
+/// A percentage as tf-sim.conf spells it ("88" or "88.5"), in tenths of a
+/// percent. The same grammar as the daemon's `leds::parse_tenths`.
+pub fn parse_tenths(raw: &str) -> Option<u16> {
+    let raw = raw.trim();
+    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+        return None;
+    }
+    let v: f32 = raw.parse().ok()?;
+    if !v.is_finite() || v > 1000.0 {
+        return None;
+    }
+    Some((v * 10.0).round() as u16)
+}
+
+/// Tenths of a percent as text: "88" for a whole percent, else "88.5".
+pub fn format_tenths(tenths: u16) -> String {
+    if tenths % 10 == 0 {
+        format!("{}", tenths / 10)
+    } else {
+        format!("{}.{}", tenths / 10, tenths % 10)
+    }
+}
+
 /// The keys of tf-sim's configuration the front-ends edit. The `port.*`
 /// keys are intentionally absent: the front-ends never touch them, and
 /// [`write_key_in`] preserves them (and anything else) on every write.
@@ -301,6 +338,20 @@ pub struct Config {
     /// Whether the daemon also drives the wheel's rev display
     /// (`wheel_rev_level`) from telemetry RPM while streaming.
     pub leds: bool,
+    /// Whether the rev display works like shift lights (dark for most of
+    /// the rev range, filling near the top) instead of one full bar.
+    pub leds_shift: bool,
+    /// Shift lights: the first light comes on at this share of the
+    /// redline, in tenths of a percent ([`SHIFT_START_RANGE`]).
+    pub leds_shift_start: u16,
+    /// Shift lights: all lights are on from this share of the redline,
+    /// in tenths of a percent ([`SHIFT_END_RANGE`]).
+    pub leds_shift_end: u16,
+    /// Shift lights: all lights flash from this share of the redline, in
+    /// tenths of a percent ([`SHIFT_END_RANGE`]); 0 never flashes.
+    pub leds_shift_flash: u16,
+    /// Shift lights: flashes per second ([`SHIFT_FLASH_RATE_RANGE`]).
+    pub leds_shift_flash_rate: u8,
     /// Drive the base's screen from telemetry while a session runs.
     pub screen: bool,
     /// The `wheel_oled` frame template with telemetry placeholders.
@@ -321,6 +372,11 @@ impl Default for Config {
             wheel: WheelChoice::default(),
             pitch_pct: DEFAULT_PITCH,
             leds: true,
+            leds_shift: false,
+            leds_shift_start: DEFAULT_SHIFT_START,
+            leds_shift_end: DEFAULT_SHIFT_END,
+            leds_shift_flash: 0,
+            leds_shift_flash_rate: DEFAULT_SHIFT_FLASH_RATE,
             screen: false,
             screen_template: DEFAULT_SCREEN_TEMPLATE.to_string(),
             effects: true,
@@ -453,6 +509,35 @@ impl Config {
                         cfg.leds = v;
                     }
                 }
+                "leds.mode" => match raw {
+                    "bar" => cfg.leds_shift = false,
+                    "shift" => cfg.leds_shift = true,
+                    _ => {}
+                },
+                "leds.shift_start" => {
+                    if let Some(v) = parse_tenths(raw).filter(|v| SHIFT_START_RANGE.contains(v)) {
+                        cfg.leds_shift_start = v;
+                    }
+                }
+                "leds.shift_end" => {
+                    if let Some(v) = parse_tenths(raw).filter(|v| SHIFT_END_RANGE.contains(v)) {
+                        cfg.leds_shift_end = v;
+                    }
+                }
+                "leds.shift_flash" => {
+                    if let Some(v) =
+                        parse_tenths(raw).filter(|v| *v == 0 || SHIFT_END_RANGE.contains(v))
+                    {
+                        cfg.leds_shift_flash = v;
+                    }
+                }
+                "leds.shift_flash_rate" => {
+                    if let Some(v) =
+                        raw.parse::<u8>().ok().filter(|v| SHIFT_FLASH_RATE_RANGE.contains(v))
+                    {
+                        cfg.leds_shift_flash_rate = v;
+                    }
+                }
                 "screen" => {
                     if let Some(v) = parse_bool(raw) {
                         cfg.screen = v;
@@ -531,7 +616,16 @@ fn daemon_recognises(key: &str, raw: &str) -> bool {
         "screen.template" => !raw.trim().is_empty() && raw.trim().len() <= 96,
         "pitch" => raw.parse::<u8>().is_ok_and(|v| (10..=200u16).contains(&u16::from(v))),
         "cylinders" => raw.parse::<u8>().is_ok_and(|v| (1..=16).contains(&v)),
-        "port.codemasters" | "port.pcars" | "port.beamng" | "port.relay" => {
+        "leds.mode" => matches!(raw.trim(), "bar" | "shift"),
+        "leds.shift_start" => parse_tenths(raw).is_some_and(|v| SHIFT_START_RANGE.contains(&v)),
+        "leds.shift_end" => parse_tenths(raw).is_some_and(|v| SHIFT_END_RANGE.contains(&v)),
+        "leds.shift_flash" => {
+            parse_tenths(raw).is_some_and(|v| v == 0 || SHIFT_END_RANGE.contains(&v))
+        }
+        "leds.shift_flash_rate" => {
+            raw.trim().parse::<u8>().is_ok_and(|v| SHIFT_FLASH_RATE_RANGE.contains(&v))
+        }
+        "port.codemasters" | "port.pcars" | "port.beamng" | "port.forza_horizon_6" | "port.relay" => {
             raw.parse::<u16>().is_ok()
         }
         _ => {
@@ -639,14 +733,50 @@ pub fn set_pitch_in(path: &Path, pitch_pct: u8) -> Result<(), Error> {
     write_key_in(path, "pitch", &pitch_pct.clamp(10, 200).to_string())
 }
 
-/// Write the rev-display switch.
 /// Which wheel simulated TrueForce should drive.
 pub fn set_wheel_in(path: &Path, wheel: WheelChoice) -> Result<(), Error> {
     write_key_in(path, "wheel", wheel.as_str())
 }
 
+/// Write the rev-display switch.
 pub fn set_leds_in(path: &Path, leds: bool) -> Result<(), Error> {
     write_key_in(path, "leds", if leds { "1" } else { "0" })
+}
+
+/// Write the rev display's style: shift lights, or the full bar.
+pub fn set_leds_shift_in(path: &Path, shift: bool) -> Result<(), Error> {
+    write_key_in(path, "leds.mode", if shift { "shift" } else { "bar" })
+}
+
+/// Write where the shift lights begin, in tenths of a percent (clamped
+/// to [`SHIFT_START_RANGE`]).
+pub fn set_leds_shift_start_in(path: &Path, tenths: u16) -> Result<(), Error> {
+    let v = tenths.clamp(*SHIFT_START_RANGE.start(), *SHIFT_START_RANGE.end());
+    write_key_in(path, "leds.shift_start", &format_tenths(v))
+}
+
+/// Write where the shift lights are full, in tenths of a percent (clamped
+/// to [`SHIFT_END_RANGE`]).
+pub fn set_leds_shift_end_in(path: &Path, tenths: u16) -> Result<(), Error> {
+    let v = tenths.clamp(*SHIFT_END_RANGE.start(), *SHIFT_END_RANGE.end());
+    write_key_in(path, "leds.shift_end", &format_tenths(v))
+}
+
+/// Write from where the shift lights flash, in tenths of a percent. 0
+/// switches the flash off; anything else is clamped to [`SHIFT_END_RANGE`].
+pub fn set_leds_shift_flash_in(path: &Path, tenths: u16) -> Result<(), Error> {
+    let v = match tenths {
+        0 => 0,
+        v => v.clamp(*SHIFT_END_RANGE.start(), *SHIFT_END_RANGE.end()),
+    };
+    write_key_in(path, "leds.shift_flash", &format_tenths(v))
+}
+
+/// Write how many times a second the shift lights flash (clamped to
+/// [`SHIFT_FLASH_RATE_RANGE`]).
+pub fn set_leds_shift_flash_rate_in(path: &Path, rate: u8) -> Result<(), Error> {
+    let v = rate.clamp(*SHIFT_FLASH_RATE_RANGE.start(), *SHIFT_FLASH_RATE_RANGE.end());
+    write_key_in(path, "leds.shift_flash_rate", &v.to_string())
 }
 
 /// Write the screen switch.
@@ -692,7 +822,8 @@ pub fn set_game_intensity_in(path: &Path, id: &str, intensity: u8) -> Result<(),
 /// documented in tf-sim's own `--help` (`dirt-rally-2` and the `codemasters`
 /// family from the Codemasters classic parser, `ams2-pcars2` from the
 /// Project CARS 2 / Automobilista 2 parser, `f1` from the modern F1 parser,
-/// `beamng` from the OutGauge parser, `ea-wrc` from the WRC parser). A
+/// `beamng` from the OutGauge parser, `ea-wrc` from the WRC parser,
+/// `forza-horizon-6` from the Forza Horizon 6 Data Out parser). A
 /// front-end's live per-game cell must key off one of these: `game.<id>.*`
 /// for anything else is a key the daemon would never read. Mirrored here
 /// because the front-ends cannot link the tf-sim crate (a GPL-2.0-only /
@@ -705,6 +836,7 @@ pub const DAEMON_GAME_IDS: &[&str] = &[
     "f1",
     "beamng",
     "ea-wrc",
+    "forza-horizon-6",
     // Shared-memory and plugin sources, each carrying its own id on the
     // relay wire so a truck sim and a GT car do not share one intensity.
     // `relay` remains the fallback for a sender this build does not know.
@@ -736,6 +868,7 @@ pub fn game_id_for_title(title: &str) -> Option<&'static str> {
         "dirt 4" => Some("codemasters"),
         "automobilista 2" | "project cars 2" => Some("ams2-pcars2"),
         "beamng.drive" => Some("beamng"),
+        "forza horizon 6" => Some("forza-horizon-6"),
         "f1 22" | "f1 23" | "f1 24" | "f1 25" => Some("f1"),
         "ea sports wrc" | "ea sports™ wrc" => Some("ea-wrc"),
         _ => None,
@@ -998,6 +1131,46 @@ mod tests {
         assert_eq!(conf_warning(Path::new("/nonexistent-tf-sim.conf")), None);
     }
 
+    /// The rev display's style and its three percentages: written by the
+    /// setters, read back by the loader, clamped on the way in, and a
+    /// flash of 0 kept as "never" rather than pulled up to the minimum.
+    #[test]
+    fn the_shift_light_keys_round_trip_and_clamp() {
+        let tree = TempTree::new();
+        let path = tree.path().join("tf-sim.conf");
+        let d = Config::load_from(&path);
+        assert!(!d.leds_shift);
+        assert_eq!((d.leds_shift_start, d.leds_shift_end, d.leds_shift_flash), (800, 1000, 0));
+        assert_eq!(d.leds_shift_flash_rate, 4);
+
+        set_leds_shift_in(&path, true).unwrap();
+        set_leds_shift_start_in(&path, 880).unwrap();
+        set_leds_shift_end_in(&path, 935).unwrap();
+        set_leds_shift_flash_in(&path, 941).unwrap();
+        set_leds_shift_flash_rate_in(&path, 6).unwrap();
+        let c = Config::load_from(&path);
+        assert!(c.leds_shift);
+        assert_eq!((c.leds_shift_start, c.leds_shift_end, c.leds_shift_flash), (880, 935, 941));
+        assert_eq!(c.leds_shift_flash_rate, 6);
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("leds.shift_start=88\n"), "a whole percent has no decimal: {text}");
+        assert!(text.contains("leds.shift_end=93.5\n"), "{text}");
+        assert_eq!(unrecognised_lines(&path), (0, None), "the daemon reads every line written");
+
+        set_leds_shift_start_in(&path, 100).unwrap();
+        set_leds_shift_end_in(&path, 2000).unwrap();
+        set_leds_shift_flash_in(&path, 200).unwrap();
+        set_leds_shift_flash_rate_in(&path, 99).unwrap();
+        let c = Config::load_from(&path);
+        assert_eq!((c.leds_shift_start, c.leds_shift_end, c.leds_shift_flash), (500, 1000, 510));
+        assert_eq!(c.leds_shift_flash_rate, 10);
+        set_leds_shift_flash_in(&path, 0).unwrap();
+        set_leds_shift_in(&path, false).unwrap();
+        let c = Config::load_from(&path);
+        assert!(!c.leds_shift);
+        assert_eq!(c.leds_shift_flash, 0);
+    }
+
     #[test]
     fn write_key_preserves_unknown_keys_and_comments() {
         let tree = TempTree::new();
@@ -1077,6 +1250,8 @@ mod tests {
         assert_eq!(game_id_for_title("Project CARS 2"), Some("ams2-pcars2"));
         assert_eq!(game_id_for_title("DiRT 4"), Some("codemasters"), "family id via classic parser");
         assert_eq!(game_id_for_title("BeamNG.drive"), Some("beamng"));
+        assert_eq!(game_id_for_title("Forza Horizon 6"), Some("forza-horizon-6"));
+        assert_eq!(game_id_for_title("Forza Horizon 5"), None, "the predecessor has no decoder");
         assert_eq!(game_id_for_title("F1 24"), Some("f1"));
         assert_eq!(game_id_for_title("F1 22"), Some("f1"), "every modern F1 shares one id");
         assert_eq!(game_id_for_title("EA SPORTS WRC"), Some("ea-wrc"), "Steam's casing");
@@ -1087,7 +1262,7 @@ mod tests {
         // Every id the mapping can produce must be one the daemon reads.
         for title in [
             "Dirt Rally 2.0", "DiRT 4", "Automobilista 2", "Project CARS 2", "BeamNG.drive",
-            "F1 24", "EA SPORTS WRC",
+            "F1 24", "EA SPORTS WRC", "Forza Horizon 6",
         ] {
             let id = game_id_for_title(title).unwrap();
             assert!(DAEMON_GAME_IDS.contains(&id), "{title} maps to unknown id {id}");

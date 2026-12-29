@@ -41,7 +41,7 @@ fn globals() -> Section {
     Section {
         title: "Global",
         bindings: vec![
-            b("1-7", "jump to that view"),
+            b("1-8", "jump to that view"),
             b("Tab", "switch focus: sidebar / content"),
             b("Esc", "close topmost, else back to the sidebar"),
             b("?", "this key list"),
@@ -204,6 +204,9 @@ fn context_section<S: SysfsIo>(app: &App<S>) -> (Section, Scope) {
         if app.tf_pitch_edit.is_some() {
             return (digit_field("TF pitch (10-200)"), Scope::TextEntry);
         }
+        if app.tf_shift_edit.is_some() {
+            return (digit_field("Shift lights: start end flash [rate] (% of redline, flashes/s)"), Scope::TextEntry);
+        }
         if app.tf_sweep_confirm {
             return (confirm("Test sweep"), Scope::TextEntry);
         }
@@ -250,13 +253,14 @@ fn context_section<S: SysfsIo>(app: &App<S>) -> (Section, Scope) {
         keys.push(b("a", "sensitivity/curve for the row's axis"));
     }
     keys.push(b("r", "refresh"));
-    let title = if app.no_wheel {
+    let title = if app.no_wheel && app.category() != Accessory {
         "Settings (no wheel)"
     } else {
         match app.category() {
             Ffb => "Force feedback",
             Steering => "Steering",
             Pedals => "Pedals",
+            Accessory => "RS Shifter & Handbrake",
             Leds => "LIGHTSYNC",
             Profiles => "Profiles / mode",
             Info => "Info / Testing",
@@ -298,6 +302,9 @@ fn setup_section<S: SysfsIo>(app: &App<S>) -> Section {
                 keys.push(bf("m", "master on/off"));
                 keys.push(bf("e", "intensity"));
                 keys.push(bf("p", "pitch"));
+                keys.push(bfs("n", "rev lights on/off", "rev lights"));
+                keys.push(bfs("f", "rev lights: full bar or shift lights", "style"));
+                keys.push(bfs("i", "shift lights: start, end and flash points, flash rate", "shift points"));
                 keys.push(bfs("x", "extra effects on/off", "effects"));
                 keys.push(bfs("l", "show/hide the effect levels", "levels"));
                 keys.push(bfs("h", "which wheel it drives", "wheel"));

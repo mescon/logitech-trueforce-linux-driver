@@ -351,6 +351,9 @@ pub struct App<S: SysfsIo> {
     pub tf_pitch_edit: Option<String>,
     /// The screen template being typed (Setup view, `c`), or `None`.
     pub tf_screen_edit: Option<String>,
+    /// The shift lights' three percentages as one line, "start end flash"
+    /// (the Setup view's `i`). Same lifecycle as the other drafts.
+    pub tf_shift_edit: Option<String>,
     /// Whether the per-layer haptic effect list is shown (the `l` key).
     /// Ten layers would crowd the section, so they stay folded until asked
     /// for, matching the GUI's disclosure.
@@ -395,6 +398,9 @@ pub struct App<S: SysfsIo> {
     /// red header note, Setup and the Info monitor keep working, and `r`
     /// queues a re-discovery. Refreshed by `adopt_device`.
     pub no_wheel: bool,
+    /// An RS Shifter & Handbrake is connected by its own USB cable. Checked
+    /// at start and on every reload (`r`), so plugging it in takes one `r`.
+    pub standalone_rs: bool,
     /// Why there is no wheel, and what would fix it. Empty until the
     /// no-wheel state is actually reached, and only ever filled by the
     /// real-run loop in `main`: the checks read the real `/sys`, and this
@@ -506,6 +512,7 @@ impl<S: SysfsIo> App<S> {
             tf_intensity_edit: None,
             tf_pitch_edit: None,
             tf_screen_edit: None,
+            tf_shift_edit: None,
             tf_effects_open: false,
             tf_effect_idx: 0,
             tf_effect_edit: None,
@@ -518,6 +525,7 @@ impl<S: SysfsIo> App<S> {
             onboard: None,
             pending_shim: None,
             no_wheel: false,
+            standalone_rs: false,
             diagnosis: Vec::new(),
             retry_requested: false,
             driver_version_path: PathBuf::from(logi_wheel_core::driver::MODULE_VERSION_PATH),
@@ -580,6 +588,11 @@ impl<S: SysfsIo> App<S> {
     /// those entries would only ever open onto a blank page. See
     /// `Device::category_has_content`.
     pub fn category_applicable(&self, cat: Category) -> bool {
+        // The standalone RS Shifter's page follows that device, not the
+        // wheel model: shown only while it is plugged in by USB.
+        if cat == Category::Accessory {
+            return self.standalone_rs;
+        }
         self.device.category_has_content(cat)
     }
 
@@ -666,6 +679,11 @@ impl<S: SysfsIo> App<S> {
     }
 
     pub fn reload(&mut self) {
+        // Tests set the flag by hand; a test double never reports hardware.
+        #[cfg(not(test))]
+        {
+            self.standalone_rs = self.device.standalone_rs_present();
+        }
         // Refresh the cached info snapshot every reload (view entry, `r`,
         // drift-triggered reload): draws in between reuse it via `info()`
         // instead of re-reading sysfs themselves.
@@ -680,7 +698,7 @@ impl<S: SysfsIo> App<S> {
         }
         // Without a wheel there is nothing to read: every device category
         // (Info included) shows its empty state instead of rows.
-        if self.no_wheel {
+        if self.no_wheel && self.category() != Category::Accessory {
             self.rows.clear();
             self.row_idx = 0;
             return;
@@ -748,6 +766,7 @@ impl<S: SysfsIo> App<S> {
             || self.tf_intensity_edit.is_some()
             || self.tf_pitch_edit.is_some()
             || self.tf_screen_edit.is_some()
+            || self.tf_shift_edit.is_some()
             || self.tf_effect_edit.is_some()
             || self.tf_sweep_confirm
         {
@@ -777,8 +796,12 @@ impl<S: SysfsIo> App<S> {
     /// connected G923 only ever shows its own four classic settings rather
     /// than every DD wheel row marked unavailable.
     fn registry_rows(&self, cat: Category) -> Vec<Row> {
-        self.device
-            .settings()
+        let settings = if cat == Category::Accessory {
+            logi_wheel_core::ACCESSORY_REGISTRY
+        } else {
+            self.device.settings()
+        };
+        settings
             .iter()
             .filter(|s| s.category == cat)
             .map(|s| Row {
@@ -1738,6 +1761,69 @@ impl<S: SysfsIo> App<S> {
         self.tf_report(if target { "screen on" } else { "screen off" }, outcome);
     }
 
+    /// Flip the rev lights under tf-sim (the Setup view's `n`).
+    fn tf_toggle_leds(&mut self) {
+        let target = !self.tf_cfg.leds;
+        let outcome = tfsim::set_leds_in(&self.tf_conf, target);
+        self.tf_report(if target { "rev lights on" } else { "rev lights off" }, outcome);
+    }
+
+    /// Switch the rev lights between the full bar and shift lights (the
+    /// Setup view's `f`).
+    fn tf_toggle_leds_shift(&mut self) {
+        let target = !self.tf_cfg.leds_shift;
+        let outcome = tfsim::set_leds_shift_in(&self.tf_conf, target);
+        self.tf_report(
+            if target { "rev lights: shift lights" } else { "rev lights: full bar" },
+            outcome,
+        );
+    }
+
+    /// Write the shift lights' points from the editor's line, "start end
+    /// flash" with an optional fourth number, the flashes per second. All
+    /// of them are checked before anything is written: a half-applied line
+    /// would leave a band nobody typed.
+    fn tf_commit_shift_points(&mut self, text: &str) {
+        const USAGE: &str = "shift lights: enter start end flash [rate], e.g. 88 93.5 94 6 \
+                             (start 50-95, end above start up to 100, flash 0 or 51-100, \
+                             rate 1-10 flashes a second)";
+        let words: Vec<&str> = text.split_whitespace().collect();
+        let points: Vec<u16> = words.iter().take(3).filter_map(|t| tfsim::parse_tenths(t)).collect();
+        let rate = match words.get(3) {
+            None => Some(self.tf_cfg.leds_shift_flash_rate),
+            Some(t) => t.parse::<u8>().ok().filter(|r| tfsim::SHIFT_FLASH_RATE_RANGE.contains(r)),
+        };
+        let ([start, end, flash], Some(rate)) = (points[..].try_into().unwrap_or([0u16; 3]), rate)
+        else {
+            self.status = USAGE.to_string();
+            return;
+        };
+        if !(3..=4).contains(&words.len())
+            || points.len() != 3
+            || !tfsim::SHIFT_START_RANGE.contains(&start)
+            || !tfsim::SHIFT_END_RANGE.contains(&end)
+            || end <= start
+            || !(flash == 0 || tfsim::SHIFT_END_RANGE.contains(&flash))
+        {
+            self.status = USAGE.to_string();
+            return;
+        }
+        let outcome = tfsim::set_leds_shift_start_in(&self.tf_conf, start)
+            .and_then(|()| tfsim::set_leds_shift_end_in(&self.tf_conf, end))
+            .and_then(|()| tfsim::set_leds_shift_flash_in(&self.tf_conf, flash))
+            .and_then(|()| tfsim::set_leds_shift_flash_rate_in(&self.tf_conf, rate));
+        let pct = tfsim::format_tenths;
+        let flash_text = if flash == 0 {
+            "no flash".to_string()
+        } else {
+            format!("flash {}% at {rate}/s", pct(flash))
+        };
+        self.tf_report(
+            &format!("shift lights {}% to {}%, {flash_text}", pct(start), pct(end)),
+            outcome,
+        );
+    }
+
     /// Flip tf-sim's master switch (the Setup view's `m`).
     fn tf_toggle_master(&mut self) {
         let target = !self.tf_cfg.enabled;
@@ -1912,6 +1998,24 @@ impl<S: SysfsIo> App<S> {
                     draft.pop();
                 }
                 Char(c) if !c.is_control() => draft.push(c),
+                _ => {}
+            }
+            return;
+        }
+        // The shift lights' points share one line: digits, decimal points
+        // and spaces only, all checked together on Enter.
+        if let Some(draft) = self.tf_shift_edit.as_mut() {
+            match key {
+                Enter => {
+                    let text = draft.clone();
+                    self.tf_shift_edit = None;
+                    self.tf_commit_shift_points(&text);
+                }
+                Esc => self.tf_shift_edit = None,
+                Backspace => {
+                    draft.pop();
+                }
+                Char(c) if c.is_ascii_digit() || c == ' ' || c == '.' => draft.push(c),
                 _ => {}
             }
             return;
@@ -2395,7 +2499,7 @@ impl<S: SysfsIo> App<S> {
     }
 
     /// The global navigation keys, live in every view once no text-entry
-    /// state is active: the digit jumps (1-7 land on that sidebar entry
+    /// state is active: the digit jumps (1-8 land on that sidebar entry
     /// with content focus), Tab (toggle sidebar/content focus), `?` (the
     /// help overlay) and q (quit, no confirmation). Returns whether the
     /// key was one of them.
@@ -2684,6 +2788,7 @@ impl<S: SysfsIo> App<S> {
             if self.tf_intensity_edit.is_some()
                 || self.tf_pitch_edit.is_some()
                 || self.tf_screen_edit.is_some()
+                || self.tf_shift_edit.is_some()
                 || self.tf_effect_edit.is_some()
             {
                 self.tf_edit_key(key);
@@ -2806,6 +2911,23 @@ impl<S: SysfsIo> App<S> {
                 }
                 Char('c') if inside && section == SetupSection::SimTf => {
                     self.tf_screen_edit = Some(self.tf_cfg.screen_template.clone());
+                }
+                // The rev lights: on/off, bar or shift lights, and the
+                // shift lights' three percentages as one line.
+                Char('n') if inside && section == SetupSection::SimTf => {
+                    self.tf_toggle_leds()
+                }
+                Char('f') if inside && section == SetupSection::SimTf => {
+                    self.tf_toggle_leds_shift()
+                }
+                Char('i') if inside && section == SetupSection::SimTf => {
+                    self.tf_shift_edit = Some(format!(
+                        "{} {} {} {}",
+                        tfsim::format_tenths(self.tf_cfg.leds_shift_start),
+                        tfsim::format_tenths(self.tf_cfg.leds_shift_end),
+                        tfsim::format_tenths(self.tf_cfg.leds_shift_flash),
+                        self.tf_cfg.leds_shift_flash_rate
+                    ));
                 }
                 Char('d') if inside && section == SetupSection::SimTf => {
                     self.tf_toggle_daemon()
@@ -3031,7 +3153,7 @@ impl<S: SysfsIo> App<S> {
             // Without a wheel, r queues a re-discovery instead of a
             // (pointless) reload; the main loop runs it.
             Char('r') => {
-                if self.no_wheel {
+                if self.no_wheel && self.category() != Category::Accessory {
                     self.retry_requested = true;
                     self.status = "retrying wheel discovery...".to_string();
                 } else {
@@ -3311,24 +3433,29 @@ mod tests {
         assert!(a.category_applicable(Category::Ffb));
         assert!(a.category_applicable(Category::Steering));
         assert!(a.category_applicable(Category::Pedals));
+        assert!(!a.category_applicable(Category::Accessory), "no standalone shifter, no page");
         assert!(a.category_applicable(Category::Info));
 
-        // Digit 5 (LIGHTSYNC) is inert: nothing there to jump to. Digit 6
+        // Digit 6 (LIGHTSYNC) is inert: nothing there to jump to. Digit 7
         // (Profiles) works: the computer-side store still has content, even
         // with no onboard slots. (Category order is Info, Ffb, Steering,
-        // Pedals, Leds, Profiles: digits 1-6.)
+        // Pedals, Accessory, Leds, Profiles: digits 1-7, Setup is 8.)
         let mut a = g923_app();
+        a.standalone_rs = true;
+        assert!(a.category_applicable(Category::Accessory), "shown while the shifter is on USB");
         a.focus = Focus::Sidebar;
         let before = a.category();
-        a.on_key(KeyCode::Char('5'));
+        a.on_key(KeyCode::Char('6'));
         assert_eq!(a.category(), before, "no LIGHTSYNC content to jump to");
         assert_eq!(a.focus, Focus::Sidebar, "an inert digit does not steal focus");
-        a.on_key(KeyCode::Char('6'));
+        a.on_key(KeyCode::Char('7'));
         assert_eq!(a.category(), Category::Profiles, "Profiles has content to jump to");
         assert_eq!(a.focus, Focus::Content, "a jump lands ready to work");
 
-        // Up/Down (move_cat) skips Leds but still stops at Profiles.
+        // Up/Down (move_cat) visits Accessory, skips Leds, then Profiles.
         a.cat_idx = Category::ALL.iter().position(|c| *c == Category::Pedals).unwrap();
+        a.move_cat(1);
+        assert_eq!(a.category(), Category::Accessory);
         a.move_cat(1);
         assert_eq!(a.category(), Category::Profiles, "skips Leds going forward, to Profiles");
         a.move_cat(1);
@@ -3336,7 +3463,9 @@ mod tests {
         a.move_cat(-1);
         assert_eq!(a.category(), Category::Profiles);
         a.move_cat(-1);
-        assert_eq!(a.category(), Category::Pedals, "skips Leds going backward too");
+        assert_eq!(a.category(), Category::Accessory, "skips Leds going backward too");
+        a.move_cat(-1);
+        assert_eq!(a.category(), Category::Pedals);
     }
 
     #[test]
@@ -3344,10 +3473,10 @@ mod tests {
         use crossterm::event::KeyCode;
         let mut a = g923_app();
         a.focus = Focus::Sidebar;
-        // Digit-jump through every category (1..=6) plus Setup (7): none of
+        // Digit-jump through every category (1..=7) plus Setup (8): none of
         // these may panic for a wheel whose registry has no Leds/Info rows
         // at all (Profiles always has the computer-side store).
-        for d in '1'..='7' {
+        for d in '1'..='8' {
             a.on_key(KeyCode::Char(d));
         }
     }
@@ -3356,16 +3485,16 @@ mod tests {
 
     #[test]
     fn digit_jumps_land_on_the_view_with_content_focus() {
-        // Category order is Info, Ffb, Steering, Pedals, Leds, Profiles:
-        // digit 1 is Info, 5 is LIGHTSYNC, 7 is Setup.
+        // Category order is Info, Ffb, Steering, Pedals, Accessory, Leds,
+        // Profiles: digit 1 is Info, 6 is LIGHTSYNC, 8 is Setup.
         use crossterm::event::KeyCode;
         let mut a = app();
         a.focus = Focus::Sidebar;
-        a.on_key(KeyCode::Char('5'));
-        assert_eq!(a.category(), Category::Leds, "5 is the LIGHTSYNC entry");
+        a.on_key(KeyCode::Char('6'));
+        assert_eq!(a.category(), Category::Leds, "6 is the LIGHTSYNC entry");
         assert_eq!(a.focus, Focus::Content, "a jump lands ready to work");
-        a.on_key(KeyCode::Char('7'));
-        assert!(a.is_setup(), "7 is the Setup entry");
+        a.on_key(KeyCode::Char('8'));
+        assert!(a.is_setup(), "8 is the Setup entry");
         a.on_key(KeyCode::Char('1'));
         assert_eq!(a.category(), Category::Info, "1 is the Info entry");
         // Out-of-range digits do nothing (but never fall through).
@@ -3760,7 +3889,9 @@ mod tests {
         let mut a = app();
         // step through every real category, landing on Setup right after
         // the last one.
-        for _ in 0..Category::ALL.len() {
+        // One step per category this device shows (the standalone shifter's
+        // page is skipped while none is plugged in), then Setup.
+        for _ in 0..Category::ALL.iter().filter(|c| a.category_applicable(**c)).count() {
             a.move_cat(1);
         }
         assert!(a.is_setup(), "cat_idx {} should be the Setup entry", a.cat_idx);
@@ -3977,7 +4108,9 @@ mod tests {
     fn setup_view_ignores_row_and_edit_keys() {
         use crossterm::event::KeyCode;
         let mut a = app();
-        for _ in 0..Category::ALL.len() {
+        // One step per category this device shows (the standalone shifter's
+        // page is skipped while none is plugged in), then Setup.
+        for _ in 0..Category::ALL.iter().filter(|c| a.category_applicable(**c)).count() {
             a.move_cat(1);
         }
         assert!(a.is_setup());
@@ -5093,6 +5226,65 @@ mod tests {
     /// The screen dashboard: `o` flips the switch, `c` opens the template
     /// for editing seeded with the current one, and Enter writes it. An
     /// empty template is refused and the old one stays.
+    /// The rev lights from the terminal: `n` on/off, `f` bar or shift
+    /// lights, `i` the three percentages on one line, all-or-nothing.
+    #[test]
+    fn setup_n_f_and_i_drive_the_rev_lights() {
+        use crossterm::event::KeyCode;
+        let mut a = tf_setup_app();
+        enter_setup(&mut a, SetupSection::SimTf);
+        assert!(a.tf_cfg.leds, "on by default");
+        assert!(!a.tf_cfg.leds_shift, "the full bar by default");
+        a.on_key(KeyCode::Char('n'));
+        assert!(!a.tf_cfg.leds);
+        a.on_key(KeyCode::Char('n'));
+        assert!(a.tf_cfg.leds);
+        a.on_key(KeyCode::Char('f'));
+        assert!(a.tf_cfg.leds_shift, "f switches to shift lights");
+
+        let type_line = |a: &mut App<_>, text: &str| {
+            a.on_key(KeyCode::Char('i'));
+            for _ in 0..20 {
+                a.on_key(KeyCode::Backspace);
+            }
+            for c in text.chars() {
+                a.on_key(KeyCode::Char(c));
+            }
+            a.on_key(KeyCode::Enter);
+        };
+        a.on_key(KeyCode::Char('i'));
+        assert_eq!(a.tf_shift_edit.as_deref(), Some("80 100 0 4"), "the current values seed it");
+        a.on_key(KeyCode::Esc);
+
+        type_line(&mut a, "88 94 96");
+        assert!(a.tf_shift_edit.is_none(), "Enter closes the editor");
+        let c = &a.tf_cfg;
+        assert_eq!((c.leds_shift_start, c.leds_shift_end, c.leds_shift_flash), (880, 940, 960));
+        assert_eq!(c.leds_shift_flash_rate, 4, "three numbers leave the rate alone");
+
+        // Decimals, and the optional fourth number.
+        type_line(&mut a, "88 93.5 94.1 6");
+        let c = &a.tf_cfg;
+        assert_eq!((c.leds_shift_start, c.leds_shift_end, c.leds_shift_flash), (880, 935, 941));
+        assert_eq!(c.leds_shift_flash_rate, 6);
+
+        // Refused whole: an end below the start, a value out of range, a
+        // missing number, a rate out of range, a fifth number. Nothing of
+        // the line is written.
+        for bad in ["90 85 0", "40 94 96", "88 94", "88 94 30", "88 94 96 0", "88 94 96 11", "88 94 96 5 1", "88 9.4.1 96"] {
+            type_line(&mut a, bad);
+            let c = &a.tf_cfg;
+            assert_eq!(
+                (c.leds_shift_start, c.leds_shift_end, c.leds_shift_flash, c.leds_shift_flash_rate),
+                (880, 935, 941, 6),
+                "{bad:?} must not write"
+            );
+            assert!(a.status.contains("start end flash"), "status: {}", a.status);
+        }
+        type_line(&mut a, "88 94 0");
+        assert_eq!(a.tf_cfg.leds_shift_flash, 0, "0 switches the flash off");
+    }
+
     #[test]
     fn setup_s_and_c_drive_the_screen_dashboard() {
         use crossterm::event::KeyCode;
@@ -5616,10 +5808,15 @@ mod tests {
     #[test]
     fn no_wheel_starts_into_the_shell_with_empty_categories() {
         let mut a = no_wheel_app();
-        // Every device category shows the empty state (no rows), Setup
-        // stays a full page.
+        a.standalone_rs = true;
+        // The standalone accessory category remains independent of wheel
+        // discovery; other device categories show their empty state.
         for _ in 0..Category::ALL.len() + 1 {
-            assert!(a.rows.is_empty(), "no rows in the no-wheel state (cat {})", a.cat_idx);
+            if !a.is_setup() && a.category() == Category::Accessory {
+                assert_eq!(a.rows.len(), logi_wheel_core::ACCESSORY_REGISTRY.len());
+            } else {
+                assert!(a.rows.is_empty(), "no rows in the no-wheel state (cat {})", a.cat_idx);
+            }
             a.move_cat(1);
         }
     }
@@ -5712,7 +5909,9 @@ mod tests {
     fn no_wheel_setup_stays_usable() {
         use crossterm::event::KeyCode;
         let mut a = no_wheel_app();
-        for _ in 0..Category::ALL.len() {
+        // One step per category this device shows (the standalone shifter's
+        // page is skipped while none is plugged in), then Setup.
+        for _ in 0..Category::ALL.iter().filter(|c| a.category_applicable(**c)).count() {
             a.move_cat(1);
         }
         assert!(a.is_setup());

@@ -38,7 +38,7 @@ it:
 A game that needs none of this gets none of it. So leaving the line in place
 costs nothing.
 
-It knows 29 titles by their Steam appid. A game it does not know still gets
+It knows 30 titles by their Steam appid. A game it does not know still gets
 the daemon. That is all the UDP-telemetry games need. (UDP is a simple
 network protocol. The game sends packets to a port.) You can also describe
 the game yourself (see [Teaching it a new game](#teaching-it-a-new-game)).
@@ -328,7 +328,7 @@ launches anyway. It does not fail silently. To install the relay:
 | `LOGI_LAUNCH_SETTLE` | `15` | Seconds to let the game create its sections first |
 | `LOGI_LAUNCH_TF_SIM` | `1` | `0` leaves the `logi-tf-sim` daemon alone, for running it yourself |
 | `LOGI_LAUNCH_LOG` | `/tmp/logi-launch.log` | Where it writes what it did |
-| `LOGI_REV_MODE` | full bar | `shift` makes `logi-rpm-bridge` map the rev strip to the dash band: dark below the car's first shift light, level 1 exactly there, 10 at the limiter. The default lights LED 1 as soon as rpm > 0 and all 10 at the limiter |
+| `LOGI_REV_MODE` | full bar | `shift` makes `logi-rpm-bridge` map the rev strip to the dash band: dark below the car's first shift light, level 1 exactly there, 10 at the limiter. The default lights LED 1 as soon as rpm > 0 and all 10 at the limiter. Only `logi-rpm-bridge` reads it, and that runs for a direct-drive wheel with `texture=merge`. Everywhere else (any G923, and UDP-telemetry games) `logi-tf-sim` drives the rev lights: set `leds.mode=shift` in `~/.config/logi-wheel/tf-sim.conf` there |
 | `LOGI_FFB_DEVICE` | the wheel `--wheel` resolved | Which evdev node `logi-ffb` drives (`eventN` or a full path). `logi-launch` sets it from the wheel it set the session up for. Set it yourself only to override that |
 | `LOGI_TF_CAPTURE` | worked out from the wheels attached | `1` makes the TrueForce SDK shim relay the game's own TrueForce to `logi-tf-sim`. `0` stops it. Only a G923 wants it. On a direct-drive wheel Logitech's library streams those samples itself. A second writer on the wheel's one-packet-per-millisecond endpoint takes turns with it rather than sharing, which buzzes. `logi-launch` sets it from `--wheel` when you name one. It forces it to `0` whenever it grants raw HID, since the SDK's own stream reaches the wheel then |
 | `LOGI_TF_REARM` | `0` | **Experimental.** `1` makes `logi-launch` re-arm the TrueForce session before the game starts (the stop/start pair plus the 68-packet init, twice, from `tools/tf-init.bin`). Use it to recover from a previous session that died without teardown. Off by default pending hardware validation. A power cycle of the base remains the proven recovery |
@@ -469,7 +469,7 @@ reads. The native FFB and SDK TrueForce paths are unaffected.
 logi-wheel --launch-plan --list
 ```
 
-This prints all 30 titles the registry knows. For each, it shows the name to
+This prints all 31 titles the registry knows. For each, it shows the name to
 pass to `--game`, the Steam appid, and what the title resolves to **on the
 wheel you have attached**. The same command with an appid instead of
 `--list` shows one game's answer. That is what `logi-launch` itself asks
@@ -539,7 +539,7 @@ nothing ambiguous to resolve, and nothing to pass.
 
 ## Teaching it a new game
 
-`logi-launch` knows 29 titles by Steam appid. For anything else, or to
+`logi-launch` knows 30 titles by Steam appid. For anything else, or to
 override what it decides, write a line in
 `~/.config/logi-wheel/games.conf`:
 

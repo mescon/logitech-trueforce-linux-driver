@@ -28,7 +28,8 @@
 //!   level: it sets how far the road is quieted with the wheels off the
 //!   ground. See [`crate::effects`].
 //! - `port.codemasters` (also serves modern F1 and EA Sports WRC),
-//!   `port.pcars`, `port.beamng`, `port.relay`: UDP listen ports
+//!   `port.pcars`, `port.beamng`, `port.forza_horizon_6`, `port.relay`:
+//!   UDP listen ports
 //! - `game.<id>.enabled` (0/1), `game.<id>.intensity` (0-100)
 //! - `g923.ffb_invert` (0/1): sign flag for the G923 FFB mirror (see
 //!   [`crate::g923::Sign`]); hardware-calibrated on a c266, defaults to 1
@@ -42,7 +43,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use crate::error::{Error, Result};
-use crate::{beamng, codemasters, pcars, relay};
+use crate::{beamng, codemasters, forza_horizon_6, pcars, relay};
 
 /// First line of every saved file.
 pub const FILE_HEADER: &str = "# logi-tf-sim configuration";
@@ -112,6 +113,22 @@ pub struct Config {
     /// Whether the daemon also drives the wheel's rev display
     /// (`wheel_rev_level`) from telemetry RPM while streaming.
     pub leds: bool,
+    /// How the rev display maps rpm onto its lights: the full bar, or
+    /// the shift-light style that stays dark until `leds.shift_start`
+    /// percent of the redline. See [`crate::leds::RevMapping`].
+    pub leds_shift: bool,
+    /// Where the shift mapping's band opens, in TENTHS of a percent of
+    /// the redline (500-950; the file says `80` or `80.5`). Only read
+    /// while `leds_shift` is set.
+    pub leds_shift_start: u16,
+    /// Where the shift mapping's display is full, in percent of the
+    /// redline (51-100). The redline itself by default.
+    pub leds_shift_end: u16,
+    /// From what percent of the redline the shift mapping flashes the
+    /// whole display (51-100); 0, the default, never flashes.
+    pub leds_shift_flash: u16,
+    /// How many times a second the shift mapping's flash blinks (1-10).
+    pub leds_shift_flash_rate: u8,
     /// Whether the haptic layers beyond the engine note are mixed in.
     ///
     /// Off is the pre-effects behaviour: engine only. It exists because the
@@ -128,6 +145,8 @@ pub struct Config {
     pub pcars_port: u16,
     /// BeamNG OutGauge listen port.
     pub beamng_port: u16,
+    /// Forza Horizon 6 Data Out listen port.
+    pub forza_horizon_6_port: u16,
     /// Shared-memory telemetry relay listen port (see [`crate::relay`]).
     pub relay_port: u16,
     /// Whether the synthesized haptics follow the running game's own
@@ -203,9 +222,15 @@ impl Default for Config {
             effects: true,
             effect_gains: crate::effects::EffectGains::default(),
             leds: true,
+            leds_shift: false,
+            leds_shift_start: crate::leds::SHIFT_START_DEFAULT,
+            leds_shift_end: crate::leds::SHIFT_END_DEFAULT,
+            leds_shift_flash: 0,
+            leds_shift_flash_rate: crate::leds::SHIFT_FLASH_RATE_DEFAULT,
             codemasters_port: codemasters::DEFAULT_PORT,
             pcars_port: pcars::DEFAULT_PORT,
             beamng_port: beamng::DEFAULT_PORT,
+            forza_horizon_6_port: forza_horizon_6::DEFAULT_PORT,
             relay_port: relay::DEFAULT_PORT,
             follow_game_gain: true,
             screen: false,
@@ -375,6 +400,41 @@ fn apply_line(cfg: &mut Config, key: &str, raw: &str) -> bool {
             let Some(v) = parse_bool(raw) else { return false };
             cfg.leds = v;
         }
+        "leds.mode" => match raw.trim() {
+            "bar" => cfg.leds_shift = false,
+            "shift" => cfg.leds_shift = true,
+            _ => return false,
+        },
+        "leds.shift_start" => {
+            let range = crate::leds::SHIFT_START_MIN..=crate::leds::SHIFT_START_MAX;
+            let Some(v) = crate::leds::parse_tenths(raw).filter(|v| range.contains(v)) else {
+                return false;
+            };
+            cfg.leds_shift_start = v;
+        }
+        "leds.shift_end" => {
+            let range = crate::leds::SHIFT_END_MIN..=crate::leds::SHIFT_END_MAX;
+            let Some(v) = crate::leds::parse_tenths(raw).filter(|v| range.contains(v)) else {
+                return false;
+            };
+            cfg.leds_shift_end = v;
+        }
+        "leds.shift_flash" => {
+            let range = crate::leds::SHIFT_FLASH_MIN..=crate::leds::SHIFT_FLASH_MAX;
+            let Some(v) =
+                crate::leds::parse_tenths(raw).filter(|v| *v == 0 || range.contains(v))
+            else {
+                return false;
+            };
+            cfg.leds_shift_flash = v;
+        }
+        "leds.shift_flash_rate" => {
+            let range = crate::leds::SHIFT_FLASH_RATE_MIN..=crate::leds::SHIFT_FLASH_RATE_MAX;
+            let Some(v) = raw.trim().parse::<u8>().ok().filter(|v| range.contains(v)) else {
+                return false;
+            };
+            cfg.leds_shift_flash_rate = v;
+        }
         "port.codemasters" => {
             let Ok(v) = raw.parse::<u16>() else { return false };
             cfg.codemasters_port = v;
@@ -386,6 +446,10 @@ fn apply_line(cfg: &mut Config, key: &str, raw: &str) -> bool {
         "port.beamng" => {
             let Ok(v) = raw.parse::<u16>() else { return false };
             cfg.beamng_port = v;
+        }
+        "port.forza_horizon_6" => {
+            let Ok(v) = raw.parse::<u16>() else { return false };
+            cfg.forza_horizon_6_port = v;
         }
         "port.relay" => {
             let Ok(v) = raw.parse::<u16>() else { return false };
@@ -452,6 +516,20 @@ fn apply_line(cfg: &mut Config, key: &str, raw: &str) -> bool {
 
 impl Config {
     /// Load from [`default_path`]; a missing file is the default config.
+    /// The rev display mapping these settings ask for.
+    pub fn rev_mapping(&self) -> crate::leds::RevMapping {
+        if self.leds_shift {
+            crate::leds::RevMapping::Shift {
+                start: self.leds_shift_start,
+                end: self.leds_shift_end,
+                flash: self.leds_shift_flash,
+                flash_rate: self.leds_shift_flash_rate,
+            }
+        } else {
+            crate::leds::RevMapping::Bar
+        }
+    }
+
     pub fn load() -> Config {
         Config::load_from(&default_path())
     }
@@ -509,11 +587,18 @@ impl Config {
         out.push_str(&format!("pitch={}\n", self.pitch_pct));
         out.push_str(&format!("cylinders={}\n", self.cylinders));
         out.push_str(&format!("leds={}\n", u8::from(self.leds)));
+        out.push_str(&format!("leds.mode={}\n", if self.leds_shift { "shift" } else { "bar" }));
+        let pct = crate::leds::format_tenths;
+        out.push_str(&format!("leds.shift_start={}\n", pct(self.leds_shift_start)));
+        out.push_str(&format!("leds.shift_end={}\n", pct(self.leds_shift_end)));
+        out.push_str(&format!("leds.shift_flash={}\n", pct(self.leds_shift_flash)));
+        out.push_str(&format!("leds.shift_flash_rate={}\n", self.leds_shift_flash_rate));
         out.push_str(&format!("screen={}\n", u8::from(self.screen)));
         out.push_str(&format!("screen.template={}\n", self.screen_template));
         out.push_str(&format!("port.codemasters={}\n", self.codemasters_port));
         out.push_str(&format!("port.pcars={}\n", self.pcars_port));
         out.push_str(&format!("port.beamng={}\n", self.beamng_port));
+        out.push_str(&format!("port.forza_horizon_6={}\n", self.forza_horizon_6_port));
         out.push_str(&format!("port.relay={}\n", self.relay_port));
         out.push_str(&format!("effects={}\n", u8::from(self.effects)));
         for id in crate::effects::EffectId::ALL {
@@ -576,6 +661,7 @@ mod tests {
         assert_eq!(cfg.codemasters_port, 20777);
         assert_eq!(cfg.pcars_port, 5606);
         assert_eq!(cfg.beamng_port, 4444);
+        assert_eq!(cfg.forza_horizon_6_port, 20782);
         assert_eq!(cfg.relay_port, 20780);
         assert!(cfg.g923_ffb_invert, "the FFB mirror sign defaults inverted (hardware-calibrated on a c266)");
     }
@@ -599,6 +685,13 @@ mod tests {
             // happens to pick the default value cannot see that.
             cylinders: 8,
             leds: false,
+            leds_shift: true,
+            // One whole percent and two with a decimal: the writer has to
+            // print both spellings and the parser read both back.
+            leds_shift_start: 700,
+            leds_shift_end: 925,
+            leds_shift_flash: 971,
+            leds_shift_flash_rate: 7,
             effects: false,
             // Non-default on purpose: a round trip that lands on the default
             // cannot see a field the writer forgot.
@@ -608,6 +701,7 @@ mod tests {
             codemasters_port: 30500,
             pcars_port: 5607,
             beamng_port: 4445,
+            forza_horizon_6_port: 20783,
             relay_port: 20781,
             g923_stream_without_ffb_mirror: false,
             follow_game_gain: true,
@@ -621,7 +715,13 @@ mod tests {
         let text = fs::read_to_string(&path).unwrap();
         assert!(text.starts_with(FILE_HEADER));
         assert!(text.contains("leds=0\n"));
+        assert!(text.contains("leds.mode=shift\n"));
+        assert!(text.contains("leds.shift_start=70\n"));
+        assert!(text.contains("leds.shift_end=92.5\n"));
+        assert!(text.contains("leds.shift_flash=97.1\n"));
+        assert!(text.contains("leds.shift_flash_rate=7\n"));
         assert!(text.contains("port.relay=20781\n"));
+        assert!(text.contains("port.forza_horizon_6=20783\n"));
         assert!(text.contains("g923.ffb_invert=1\n"));
         assert!(text.contains("game.dirt-rally-2.intensity=80\n"));
     }
@@ -840,5 +940,64 @@ mod tests {
             "intensity=55\n",
             "the original survives the failed migration"
         );
+    }
+
+    /// The rev display's mapping: the bar unless the file says shift, and
+    /// a start outside 50-95 or a misspelt mode keeps what was there.
+    #[test]
+    fn the_rev_mapping_keys_parse_and_reject_nonsense() {
+        use crate::leds::RevMapping;
+        let dir = std::env::temp_dir().join(format!("logi-tf-sim-revmap-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("tf-sim.conf");
+
+        assert_eq!(Config::default().rev_mapping(), RevMapping::Bar);
+
+        fs::write(&path, "leds.mode=shift\n").unwrap();
+        assert_eq!(Config::load_from(&path).rev_mapping(), RevMapping::Shift { start: 800, end: 1000, flash: 0, flash_rate: 4 });
+
+        fs::write(&path, "leds.mode=shift\nleds.shift_start=65\n").unwrap();
+        assert_eq!(Config::load_from(&path).rev_mapping(), RevMapping::Shift { start: 650, end: 1000, flash: 0, flash_rate: 4 });
+
+        fs::write(&path, "leds.mode=shift\nleds.shift_start=100\nleds.mode=dash\n").unwrap();
+        assert_eq!(Config::load_from(&path).rev_mapping(), RevMapping::Shift { start: 800, end: 1000, flash: 0, flash_rate: 4 });
+
+        // The reporter's own example from #161, then values out of range.
+        fs::write(
+            &path,
+            "leds.mode=shift\nleds.shift_start=88\nleds.shift_end=94\nleds.shift_flash=96\n",
+        )
+        .unwrap();
+        assert_eq!(
+            Config::load_from(&path).rev_mapping(),
+            RevMapping::Shift { start: 880, end: 940, flash: 960, flash_rate: 4 }
+        );
+        // Decimals, and a flash rate; a rate out of range keeps the default.
+        fs::write(
+            &path,
+            "leds.mode=shift\nleds.shift_start=60.5\nleds.shift_end=93.4\nleds.shift_flash=93.9\n\
+             leds.shift_flash_rate=8\n",
+        )
+        .unwrap();
+        assert_eq!(
+            Config::load_from(&path).rev_mapping(),
+            RevMapping::Shift { start: 605, end: 934, flash: 939, flash_rate: 8 }
+        );
+        fs::write(&path, "leds.mode=shift\nleds.shift_flash_rate=0\nleds.shift_flash_rate=50\n")
+            .unwrap();
+        assert_eq!(
+            Config::load_from(&path).rev_mapping(),
+            RevMapping::Shift { start: 800, end: 1000, flash: 0, flash_rate: 4 }
+        );
+        fs::write(&path, "leds.mode=shift\nleds.shift_end=40\nleds.shift_flash=30\n").unwrap();
+        assert_eq!(
+            Config::load_from(&path).rev_mapping(),
+            RevMapping::Shift { start: 800, end: 1000, flash: 0, flash_rate: 4 }
+        );
+
+        // A start with no mode changes nothing visible.
+        fs::write(&path, "leds.shift_start=65\n").unwrap();
+        assert_eq!(Config::load_from(&path).rev_mapping(), RevMapping::Bar);
+        fs::remove_dir_all(&dir).ok();
     }
 }

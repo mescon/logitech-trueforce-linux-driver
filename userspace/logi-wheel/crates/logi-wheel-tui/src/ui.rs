@@ -393,7 +393,7 @@ fn draw_settings<S: SysfsIo>(buf: &mut Buffer, app: &App<S>, area: Rect) {
     // wheel) is exactly what Request 2 wants visible even with nothing
     // connected: the app should open showing what was detected, or that
     // nothing was, not hide that behind a generic placeholder.
-    if app.no_wheel && app.category() != Category::Info {
+    if app.no_wheel && app.category() != Category::Info && app.category() != Category::Accessory {
         Paragraph::new(no_wheel_lines(app))
             .wrap(Wrap { trim: false })
             .block(pane_block("Settings", app.focus == Focus::Content))
@@ -1060,7 +1060,7 @@ fn setup_sections<S: SysfsIo>(
                 let hint = if inside && app.tf_effects_open {
                     "[[ ] layer  v level  l hide  m/e/p/x/d/t  Esc back]"
                 } else if inside {
-                    "[m master  e intensity  p pitch  o screen  c template  x effects  l layers  d daemon  t sweep  Esc back]"
+                    "[m master  e intensity  p pitch  n/f/i rev lights  o screen  c template  x effects  l layers  d daemon  t sweep  Esc back]"
                 } else {
                     "[Enter opens the controls]"
                 };
@@ -1128,6 +1128,35 @@ fn setup_sections<S: SysfsIo>(
                         Span::raw("   template: "),
                         draft_or(&app.tf_screen_edit, app.tf_cfg.screen_template.clone()),
                     ]));
+                    // The rev lights: off, the full bar, or shift lights
+                    // with their three percentages of the redline.
+                    let mut rev = vec![Span::raw("  rev lights: ")];
+                    if !app.tf_cfg.leds {
+                        rev.push(Span::raw("off"));
+                    } else if !app.tf_cfg.leds_shift && app.tf_shift_edit.is_none() {
+                        rev.push(Span::raw("full bar"));
+                    } else {
+                        let pct = logi_wheel_core::tfsim::format_tenths;
+                        let flash = match app.tf_cfg.leds_shift_flash {
+                            0 => "no flash".to_string(),
+                            at => format!(
+                                "flash from {}% at {}/s",
+                                pct(at),
+                                app.tf_cfg.leds_shift_flash_rate
+                            ),
+                        };
+                        rev.push(Span::raw("shift lights   start end flash: "));
+                        rev.push(draft_or(
+                            &app.tf_shift_edit,
+                            format!(
+                                "{}% {}% {}",
+                                pct(app.tf_cfg.leds_shift_start),
+                                pct(app.tf_cfg.leds_shift_end),
+                                flash
+                            ),
+                        ));
+                    }
+                    lines.push(Line::from(rev));
                     lines.push(Line::from(Span::styled(
                         "  rev rate = how fast the engine buzz rises; 100 tracks",
                         dim,
@@ -2403,4 +2432,3 @@ mod tests {
         );
     }
 }
-

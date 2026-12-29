@@ -224,6 +224,7 @@ pub const STEAM_APPIDS: &[(&str, u32)] = &[
     ("GRID Legends", 1307710),
     ("Forza Motorsport (2023)", 2440510),
     ("Forza Horizon 5", 1551360),
+    ("Forza Horizon 6", 2483190),
     ("Dakar Desert Rally", 1839940),
     ("Rennsport", 2077750),
     // Deliberately absent, because they are not on Steam at all: Richard
@@ -970,6 +971,20 @@ pub const GAMES: &[GameCompat] = &[
         native_trueforce: Support::No,
         simulated_tf: SimTf::No,
         setup: "Plain force feedback.",
+        confidence: Confidence::Documented,
+    },
+    GameCompat {
+        // Data Out is the game's own UDP telemetry, documented by Forza
+        // Support, and the daemon parses its 324-byte packet directly.
+        // Reported working on a G923 Xbox edition under Proton (#185):
+        // force feedback and the simulated haptics together. Nobody has
+        // tried another wheel, so this is Documented, not Verified.
+        name: "Forza Horizon 6",
+        linux: Linux::Proton,
+        ffb: Ffb::NativeEvdev,
+        native_trueforce: Support::No,
+        simulated_tf: SimTf::LiveNow("forza-horizon-6"),
+        setup: "Plain force feedback. For simulated TrueForce, switch on the game's telemetry. In the game, open Settings, then HUD and Gameplay. Set Data Out to On. Set the Data Out IP address to 127.0.0.1. Set the Data Out IP port to 20782. Set the launch options to `logi-launch %command%`. logi-launch starts logi-tf-sim for you. This is tested on a G923 Xbox edition only. On that wheel, force feedback and the simulated haptics only work together with the module option `g923_xbox_dd_engine=1`. See #185.",
         confidence: Confidence::Documented,
     },
     GameCompat {
@@ -1764,6 +1779,7 @@ mod tests {
             ("GRID (2019)", "codemasters"),
             ("GRID Legends", "codemasters"),
             ("BeamNG.drive", "beamng"),
+            ("Forza Horizon 6", "forza-horizon-6"),
             ("EA Sports F1 (F1 22-25)", "f1"),
             ("EA Sports WRC", "ea-wrc"),
             // Plugin sources: no UDP of their own, so a plugin inside the

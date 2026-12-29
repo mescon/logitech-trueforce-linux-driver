@@ -55,6 +55,11 @@ fn full_config() -> Config {
         pitch_pct: 50,
         cylinders: 8,
         leds: false,
+        leds_shift: true,
+        leds_shift_start: 700,
+        leds_shift_end: 925,
+        leds_shift_flash: 971,
+        leds_shift_flash_rate: 7,
         effects: false,
         // Non-default on purpose: a round trip that lands on the default
         // cannot see a field the writer forgot.
@@ -64,6 +69,7 @@ fn full_config() -> Config {
         codemasters_port: 30500,
         pcars_port: 5607,
         beamng_port: 4445,
+        forza_horizon_6_port: 20783,
         relay_port: 20780,
         g923_stream_without_ffb_mirror: false,
         follow_game_gain: true,
@@ -116,9 +122,14 @@ fn frontend_edits_survive_this_crates_reader_and_keep_the_ports() {
     assert_eq!(seen.pitch_pct, 120);
     assert!(seen.leds);
     assert_eq!(seen.codemasters_port, 30500, "port keys the front-end never models survive");
+    assert_eq!(seen.forza_horizon_6_port, 20783);
     // The effects layer is likewise not modelled by the front-end yet. Its
     // keys must survive a front-end session untouched, or a user who tuned
     // the mix by hand loses it the first time they move a slider.
+    assert!(seen.leds_shift, "the rev display mapping survived");
+    assert_eq!(seen.leds_shift_start, 700, "and so did where its band starts");
+    assert_eq!((seen.leds_shift_end, seen.leds_shift_flash), (925, 971), "and its end and flash");
+    assert_eq!(seen.leds_shift_flash_rate, 7, "and how fast it flashes");
     assert!(!seen.effects, "the effects master switch survived");
     let mut want = EffectGains::default();
     for (i, id) in EffectId::ALL.into_iter().enumerate() {
@@ -326,4 +337,36 @@ fn unrecognised_line_counts_agree_between_daemon_and_frontends() {
     // daemon's log name one problem one way.
     let (_, report) = Config::load_from_with_report(&path);
     assert_eq!(report.warning(), logi_wheel_core::tfsim::conf_warning(&path));
+}
+
+/// The front-ends clamp the shift lights' percentages to their own copy of
+/// the daemon's ranges (the crates cannot link). A front-end range wider
+/// than the daemon's would write a line the daemon then skips.
+#[test]
+fn the_shift_light_ranges_match_the_daemons() {
+    use logi_tf_sim::leds;
+    use logi_wheel_core::tfsim;
+    assert_eq!(tfsim::SHIFT_START_RANGE, leds::SHIFT_START_MIN..=leds::SHIFT_START_MAX);
+    assert_eq!(tfsim::SHIFT_END_RANGE, leds::SHIFT_END_MIN..=leds::SHIFT_END_MAX);
+    assert_eq!(tfsim::SHIFT_END_RANGE, leds::SHIFT_FLASH_MIN..=leds::SHIFT_FLASH_MAX);
+    assert_eq!(tfsim::DEFAULT_SHIFT_START, leds::SHIFT_START_DEFAULT);
+    assert_eq!(tfsim::DEFAULT_SHIFT_END, leds::SHIFT_END_DEFAULT);
+    assert_eq!(
+        tfsim::SHIFT_FLASH_RATE_RANGE,
+        leds::SHIFT_FLASH_RATE_MIN..=leds::SHIFT_FLASH_RATE_MAX
+    );
+    assert_eq!(tfsim::DEFAULT_SHIFT_FLASH_RATE, leds::SHIFT_FLASH_RATE_DEFAULT);
+
+    // And a front-end session's values reach the daemon's reader.
+    let tree = TempTree::new();
+    let path = tree.path().join("tf-sim.conf");
+    tfsim::set_leds_shift_in(&path, true).unwrap();
+    tfsim::set_leds_shift_start_in(&path, 880).unwrap();
+    tfsim::set_leds_shift_end_in(&path, 935).unwrap();
+    tfsim::set_leds_shift_flash_in(&path, 941).unwrap();
+    tfsim::set_leds_shift_flash_rate_in(&path, 6).unwrap();
+    assert_eq!(
+        Config::load_from(&path).rev_mapping(),
+        leds::RevMapping::Shift { start: 880, end: 935, flash: 941, flash_rate: 6 }
+    );
 }

@@ -20,6 +20,26 @@ fn setup_sh() -> String {
         .unwrap_or_else(|e| panic!("read {}: {e}", p.display()))
 }
 
+fn install_tf_shim_sh() -> String {
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../../tools/install-tf-shim.sh");
+    std::fs::read_to_string(&p)
+        .unwrap_or_else(|e| panic!("read {}: {e}", p.display()))
+}
+
+/// `install-tf-shim.sh --sdk-sims` (what setup installs into) carries its
+/// own copy of the SDK list, because it ships alone as `logi-shim`. A game
+/// missing from it gets no TrueForce files from a fresh setup.
+#[test]
+fn the_shim_installers_sdk_list_matches_the_registry() {
+    let (sdk, _) = games::launch_option_appid_groups();
+    assert_eq!(
+        shell_appids(&install_tf_shim_sh(), "SDK_SIM_APPIDS"),
+        sdk,
+        "SDK_SIM_APPIDS in tools/install-tf-shim.sh disagrees with the registry's \
+         Ffb::TrueForceShim titles."
+    );
+}
+
 /// The appids assigned to `var` in setup.sh, e.g. `SDK_SIM_APPIDS="805550 …"`.
 fn shell_appids(script: &str, var: &str) -> Vec<u32> {
     let prefix = format!("{var}=\"");

@@ -7,8 +7,9 @@
 #                                    module load (migrating off any old
 #                                    full-fork install),
 #                                    then (if the SDK DLLs are staged) the
-#                                    TrueForce shim into every Steam prefix
-#                                    as the invoking user.
+#                                    TrueForce shim into the Steam prefix
+#                                    of each installed game that uses
+#                                    Logitech's SDK, as the invoking user.
 #   ./tools/setup.sh doctor          Diagnose every layer, change nothing.
 #                                    Run as your normal user.
 #   ./tools/setup.sh shim            Only the TrueForce shim step (as user).
@@ -899,10 +900,22 @@ module_build_id() {
 
 # The package that owns an installed file, or nothing. Three package
 # managers because the checkout path serves every distro.
+#
+# Each answer counts only when its tool exited 0. rpm says "file ... is
+# not owned by any package" on STDOUT with a failing status, and taking
+# its output unchecked made that sentence the package name: on Fedora
+# every checkout-built app "belonged to a package", so the apps step
+# refused to rebuild them and stopped the whole setup (#161).
 package_owning() {
-	pacman -Qo "$1" 2>/dev/null | sed -n 's/.* is owned by \(.*\)/\1/p' \
-		|| dpkg -S "$1" 2>/dev/null | cut -d: -f1 \
-		|| rpm -qf "$1" 2>/dev/null
+	local out
+	if out=$(pacman -Qo "$1" 2>/dev/null); then
+		printf '%s\n' "$out" | sed -n 's/.* is owned by \(.*\)/\1/p'
+	elif out=$(dpkg -S "$1" 2>/dev/null); then
+		printf '%s\n' "$out" | cut -d: -f1
+	elif out=$(rpm -qf "$1" 2>/dev/null); then
+		printf '%s\n' "$out"
+	fi
+	return 0
 }
 
 do_apps() {
@@ -1042,16 +1055,21 @@ do_apps() {
 	fi
 }
 
+# Only the games that load Logitech's SDK get the files. This used to be
+# every prefix in the library, which did nothing for the other games and
+# listed each of them in the apps' Setup page as a TrueForce game to scroll
+# past (#161). Any other game is one "Add a game" (or one
+# `logi-shim --prefix <path>`) away.
 do_shim() {
 	if [ "$EUID" -eq 0 ]; then
 		if [ -n "${SUDO_USER:-}" ]; then
-			runuser -u "$SUDO_USER" -- "$(find_shim_installer)" --all-steam
+			runuser -u "$SUDO_USER" -- "$(find_shim_installer)" --sdk-sims
 		else
 			echo "shim must run as the user owning the Steam prefixes; run: ./tools/setup.sh shim (no sudo)"
 			return 1
 		fi
 	else
-		"$(find_shim_installer)" --all-steam
+		"$(find_shim_installer)" --sdk-sims
 	fi
 }
 

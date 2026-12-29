@@ -29,7 +29,7 @@ use crate::leds::RevLeds;
 use crate::effects::Mixer;
 use crate::telemetry::Telemetry;
 use crate::tf::TfStream;
-use crate::{beamng, codemasters, f1, g923, pcars, relay, wrc};
+use crate::{beamng, codemasters, f1, forza_horizon_6, g923, pcars, relay, wrc};
 
 /// Stop the stream after this much telemetry silence (spec safety rail).
 pub const SILENCE_TIMEOUT_MS: u64 = 500;
@@ -726,6 +726,7 @@ pub fn run(cfg: &Config) -> Result<()> {
     let cm_sock = bind(cfg.codemasters_port)?;
     let pc_sock = bind(cfg.pcars_port)?;
     let bn_sock = bind(cfg.beamng_port)?;
+    let fh6_sock = bind(cfg.forza_horizon_6_port)?;
     let mut relay_sock = open_relay(cfg.relay_port);
     let mut producers = Producers::default();
     // TrueForce a game produced itself, captured from its SDK calls by the
@@ -735,12 +736,32 @@ pub fn run(cfg: &Config) -> Result<()> {
     let tf_sock = bind(logi_wheel_core::tfstream::DEFAULT_PORT)?;
     install_signal_handlers()?;
 
+    // Said at start because the two mappings look alike at high revs and
+    // nothing else tells a user which one a running daemon picked up.
+    if let (true, crate::leds::RevMapping::Shift { start, end, flash, flash_rate }) =
+        (cfg.leds, cfg.rev_mapping())
+    {
+        let pct = crate::leds::format_tenths;
+        let flash = match flash {
+            0 => "no flash".to_string(),
+            at => format!("flashing from {}%, {flash_rate} times a second", pct(at)),
+        };
+        eprintln!(
+            "logi-tf-sim: rev display in shift mode: dark below {}% of the redline, \
+             full at {}%, {flash} (leds.mode, leds.shift_start, leds.shift_end, \
+             leds.shift_flash, leds.shift_flash_rate)",
+            pct(start),
+            pct(end)
+        );
+    }
+
     eprintln!(
         "logi-tf-sim: listening (codemasters/F1/WRC on udp/{}, pcars2/ams2 on udp/{}, \
-         beamng on udp/{}, shared-memory relay on {}, captured TrueForce on udp/{})",
+         beamng on udp/{}, FH6 on udp/{}, shared-memory relay on {}, captured TrueForce on udp/{})",
         cfg.codemasters_port,
         cfg.pcars_port,
         cfg.beamng_port,
+        cfg.forza_horizon_6_port,
         // The line is the daemon's own account of what it is doing, so it
         // must not claim a socket the bind above lost, and it names the
         // fan-out port when that is where the datagrams are arriving.
@@ -765,7 +786,7 @@ pub fn run(cfg: &Config) -> Result<()> {
         // port to the relay port, and a poll set built at startup would
         // then be watching a closed file descriptor. Five borrows is not a
         // cost worth caching against that.
-        let mut polled = vec![&cm_sock, &pc_sock, &bn_sock, &tf_sock];
+        let mut polled = vec![&cm_sock, &pc_sock, &bn_sock, &fh6_sock, &tf_sock];
         polled.extend(relay_sock.as_ref().map(|l| l.socket()));
         poll_sockets(&polled);
         drop(polled);
@@ -779,6 +800,7 @@ pub fn run(cfg: &Config) -> Result<()> {
         drain(&cm_sock, &mut buf, |p| decoders.parse_codemasters_port(p), &mut latest);
         drain(&pc_sock, &mut buf, pcars::parse, &mut latest);
         drain(&bn_sock, &mut buf, |p| decoders.beamng.parse(p), &mut latest);
+        drain(&fh6_sock, &mut buf, forza_horizon_6::parse, &mut latest);
         if let Some(listener) = &relay_sock {
             listener.drain(&mut buf, |pkt, peer| {
                 if let Some(sample) = relay::parse(pkt) {
@@ -827,6 +849,7 @@ pub fn run(cfg: &Config) -> Result<()> {
                         && crate::leds::other_owner().is_none() =>
                     {
                         if let Some(leds) = RevLeds::discover() {
+                            let leds = leds.with_mapping(cfg.rev_mapping());
                             if wants_haptics(cfg, id) {
                                 eprintln!(
                                     "logi-tf-sim: rev display only ({id}): this game's own TrueForce \
@@ -887,7 +910,8 @@ pub fn run(cfg: &Config) -> Result<()> {
                                 (false, _, _) | (_, Some(_), _) => None,
                                 (true, None, Some(owner)) => RevLeds::discover_for(owner),
                                 (true, None, None) => RevLeds::discover(),
-                            };
+                            }
+                            .map(|l| l.with_mapping(cfg.rev_mapping()));
                             if let Some(owner) = &taken {
                                 eprintln!(
                                     "logi-tf-sim: leaving the rev display to {owner}, which is \
@@ -940,6 +964,7 @@ pub fn run(cfg: &Config) -> Result<()> {
                         {
                             match RevLeds::discover() {
                                 Some(leds) => {
+                                    let leds = leds.with_mapping(cfg.rev_mapping());
                                     eprintln!("logi-tf-sim: {why}");
                                     eprintln!(
                                         "logi-tf-sim: rev display only ({id}): this wheel takes no \

@@ -96,6 +96,17 @@ until the last round.
 
 ## Sustained bug reporting
 
+- **[7oxicshadow](https://github.com/7oxicshadow)** - noticed that the shift
+  mode of the rev lights did nothing on a G923, then tried the new one on
+  their G923 Xbox the day it was written and came back with a video and the
+  two settings it still lacked, the upper point and the flash
+  ([#161](../../issues/161)). The same thread later brought the 0.1% steps
+  and the flash rate, a `setup.sh` failure on rpm systems, and the SDK files
+  landing in games that never use them.
+- **[MackDombles](https://github.com/MackDombles)** - a G PRO that showed up
+  under an id nobody had listed, traced by its owner to the wheel's PS5
+  platform setting, down to the power cycle the change needs
+  ([#159](../../issues/159)).
 - **[kangaro0](https://github.com/kangaro0)** - an RS50 that never showed
   up on first power-up ([#141](../../issues/141)). The kernel log in that report
   named the real cause, a front-panel USB port failing the link before any
@@ -161,6 +172,10 @@ the work to prove it.
 - **[hpfaz](https://github.com/hpfaz)** - the akmods log from a fresh
   Fedora install that showed the package asking for a build dependency
   nothing installs ([#154](../../issues/154)).
+- **[chili-deluxe](https://github.com/chili-deluxe)** - the dracut failure
+  on a removed kernel's leftover directory, with the cause already worked
+  out ([#158](../../issues/158)), and a stock-path report for the G923
+  Xbox on Ubuntu with Secure Boot ([#87](../../issues/87)).
 - **[marvicdigital](https://github.com/marvicdigital)** and
   **[sugituber](https://github.com/sugituber)** - additional reports and
   confirmations.
@@ -176,9 +191,19 @@ routing, then the Racing Adapter detection, the accessory list in
 `wheel_accessory` and the standalone handbrake and adapter on the Test page
 ([#139](../../pull/139)), and tested every revision on their own RS50,
 including the hot-plug paths nobody here could try, and the measurement
-that put the H-Shifter's Reverse on its real button; and
+that put the H-Shifter's Reverse on its real button;
 **[schiffy91](https://github.com/schiffy91)**, who cleared the nixpkgs
-deprecation warnings from the flake ([#146](../../pull/146)).
+deprecation warnings from the flake ([#146](../../pull/146)); and
+**[grim-visage](https://github.com/grim-visage)**, who traced a kernel
+crash on unplugging a G923 Xbox to a change in the input core, down to
+the commit and the line, and sent the fix tested on their own wheel
+([#164](../../issues/164), [#165](../../pull/165)); and
+**[StonyTark1117](https://github.com/StonyTark1117)**, who wrote the
+settings page for an RS Shifter & Handbrake on its own USB cable
+([#176](../../pull/176), [#177](../../pull/177)), then found on their own
+shifter that the trigger points were being read in the wrong byte format,
+and sent the correction that also fixed the kernel driver's copy of the
+mistake ([#179](../../pull/179)).
 
 Upstream projects this driver is built on are credited in the
 [README](README.md#acknowledgments).

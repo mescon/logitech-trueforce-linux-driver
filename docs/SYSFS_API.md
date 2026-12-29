@@ -1229,29 +1229,27 @@ The two trigger points of the **RS Shifter & Handbrake**. They live on
 feature `0x80B1` (BANDED_AXIS) on the accessory itself. Both return
 `EOPNOTSUPP` when no accessory is attached.
 
-- `wheel_shift_actuation` - how far you must push the sequential shifter
-  before a shift registers. A write sets both of the shifter's bands, one
-  per direction, symmetric about centre. G HUB calls this "Shift
-  Sensitivity". It is a trigger point, not a response curve, hence the
-  name here.
-- `wheel_handbrake_actuation` - how far you must pull the handbrake before
-  the digital handbrake button (`BTN_THUMB2`) fires. It applies in
+- `wheel_shift_actuation` - how early in the sequential shifter's movement
+  a shift registers. Higher is earlier. A write sets both of the shifter's
+  bands, one per direction. G HUB calls this "Shift Sensitivity". It is a
+  trigger point, not a response curve, hence the name here.
+- `wheel_handbrake_actuation` - how early in the pull the digital handbrake
+  button (`BTN_THUMB2`) fires. Higher is earlier. It applies in
   digital-handbrake mode. The analog mode uses the handbrake curve
   instead.
 
 ```bash
-echo 30 > wheel_shift_actuation        # shift triggers early
-echo 70 > wheel_handbrake_actuation    # handbrake fires late in the pull
+echo 70 > wheel_shift_actuation        # shift triggers early
+echo 30 > wheel_handbrake_actuation    # handbrake fires late in the pull
 ```
 
 Neither is mode-gated. G HUB's UI will not let you change these in onboard
 mode. But the wire accepts them in either mode (tested).
 
-**A deliberate difference from G HUB.** The handbrake scale overflows 16
-bits above about 69%. G HUB truncates there: it writes 75% as a point
-*shorter* than 50%. The wheel accepts the full value. So this driver
-writes the true one and stays monotonic across the whole 1-100 range.
-Above ~69%, values set here and values set in G HUB will not correspond.
+A value set here and the same value set in G HUB put the trigger on the
+same point. Releases before 0.43.7 encoded these wrongly, so most values
+landed somewhere else: if you tuned them by feel on an older release, set
+them again. A write also switches the band on, as G HUB does.
 
 ### wheel_handbrake_curve / wheel_handbrake_sensitivity
 

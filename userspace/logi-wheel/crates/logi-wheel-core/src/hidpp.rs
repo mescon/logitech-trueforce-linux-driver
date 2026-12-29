@@ -19,9 +19,10 @@
 //! than assumed to sit at a fixed index.
 
 use std::io::{self, Read, Write};
+#[cfg(unix)]
+use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How long a single HID++ request waits for its reply before giving up.
 /// The wheel answers in well under this on a live bus; a node that never
@@ -112,24 +113,46 @@ impl HidppIo for RealHidppIo {
         self.file.write_all(report)
     }
 
-    /// hidraw's `read` blocks indefinitely with no portable timeout short
-    /// of an ioctl/poll this crate deliberately avoids depending on
-    /// (`logi-wheel-core` has no dependencies at all today); run it on a
-    /// scratch thread instead and bound how long the caller waits on ITS
-    /// result. A reply that never arrives leaks one thread parked on a
-    /// read that will return whenever the node next produces a report (or
-    /// never, if it is gone) - acceptable for a query made once per
-    /// Info-page load/refresh, never per frame.
+    /// Poll the hidraw fd before reading. A timed-out scratch read on a
+    /// cloned fd can consume the next request's reply later, which made
+    /// subsequent RS Shifter requests fail in a cascade.
+    #[cfg(unix)]
     fn read_report(&mut self, timeout: Duration) -> io::Result<Vec<u8>> {
-        let mut file = self.file.try_clone()?;
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            let mut buf = [0u8; 64];
-            let result = file.read(&mut buf).map(|n| buf[..n].to_vec());
-            let _ = tx.send(result);
-        });
-        rx.recv_timeout(timeout)
-            .unwrap_or_else(|_| Err(io::Error::new(io::ErrorKind::TimedOut, "HID++ report timed out")))
+        let deadline = Instant::now() + timeout;
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            let mut fd = libc::pollfd {
+                fd: self.file.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            // SAFETY: `fd` points to one valid pollfd and the file remains
+            // open for this entire call.
+            let ready = unsafe { libc::poll(&mut fd, 1, remaining.as_millis().min(i32::MAX as u128) as i32) };
+            if ready > 0 {
+                if fd.revents & libc::POLLIN != 0 {
+                    let mut buf = [0u8; 64];
+                    return self.file.read(&mut buf).map(|n| buf[..n].to_vec());
+                }
+                return Err(io::Error::new(io::ErrorKind::BrokenPipe, "HID++ device disconnected"));
+            }
+            if ready == 0 || Instant::now() >= deadline {
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "HID++ report timed out"));
+            }
+            let err = io::Error::last_os_error();
+            if err.kind() != io::ErrorKind::Interrupted {
+                return Err(err);
+            }
+        }
+    }
+
+    /// This crate is also built for Windows, as a dependency of the
+    /// relay, where there is no hidraw node and no `poll`. Nothing opens a
+    /// `RealHidppIo` there; this only has to compile.
+    #[cfg(not(unix))]
+    fn read_report(&mut self, _timeout: Duration) -> io::Result<Vec<u8>> {
+        let mut buf = [0u8; 64];
+        self.file.read(&mut buf).map(|n| buf[..n].to_vec())
     }
 }
 
@@ -167,8 +190,10 @@ fn long_request(device_index: u8, feature_index: u8, function: u8, params: &[u8]
 /// reply this wheel always answers with in practice; either way the
 /// params start at offset 4). `None` on any I/O failure, a timeout, or a
 /// reply that does not echo this request's device/feature/function (a
-/// stale or unrelated report caught on the wire).
-fn request<T: HidppIo>(
+/// stale or unsolicited report caught on the wire). Such reports can arrive
+/// just after a command's acknowledgement, so keep reading until the
+/// matching reply arrives or the request deadline expires.
+pub(crate) fn request<T: HidppIo>(
     io: &mut T,
     device_index: u8,
     feature_index: u8,
@@ -179,7 +204,7 @@ fn request<T: HidppIo>(
     // payload is identical either way; only the frame differs.
     let long;
     let short;
-    let report: &[u8] = if io.long_requests_only() {
+    let report: &[u8] = if io.long_requests_only() || params.len() > 3 {
         long = long_request(device_index, feature_index, function, params);
         &long
     } else {
@@ -187,15 +212,31 @@ fn request<T: HidppIo>(
         &short
     };
     io.write_report(report).ok()?;
-    let resp = io.read_report(REPORT_TIMEOUT).ok()?;
-    if resp.len() < 4
-        || resp[1] != device_index
-        || resp[2] != feature_index
-        || resp[3] != (function | SW_ID)
-    {
-        return None;
+    let deadline = Instant::now() + REPORT_TIMEOUT;
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return None;
+        }
+        let resp = io.read_report(remaining).ok()?;
+        if resp.len() >= 4
+            && resp[1] == device_index
+            && resp[2] == feature_index
+            && resp[3] == (function | SW_ID)
+        {
+            return Some(resp[4..].to_vec());
+        }
+        // The device's own "no" to this request (HID++ 2.0 error 0xff, or
+        // the 1.0 form 0x8f): final, so do not sit out the timeout.
+        if resp.len() >= 5
+            && resp[1] == device_index
+            && matches!(resp[2], 0xff | 0x8f)
+            && resp[3] == feature_index
+            && resp[4] == (function | SW_ID)
+        {
+            return None;
+        }
     }
-    Some(resp[4..].to_vec())
 }
 
 /// `Root.getFeature(feature_id)`: the feature's index on this device, or
@@ -302,7 +343,7 @@ pub fn query_main_firmware<T: HidppIo>(io: &mut T) -> Option<String> {
 /// tacked onto the same report), but never declares BOTH report IDs, so
 /// the pair is what distinguishes the HID++ interface from every other one
 /// this wheel exposes.
-fn looks_like_hidpp(descriptor: &[u8]) -> bool {
+pub(crate) fn looks_like_hidpp(descriptor: &[u8]) -> bool {
     // Two layouts exist. The usual one declares short and long (0x10,
     // 0x11) on its own vendor interface. The G923 Xbox edition instead
     // carries HID++ on its Joystick interface with long and very-long
@@ -322,7 +363,7 @@ fn has_report_id(descriptor: &[u8], id: u8) -> bool {
 
 /// The `/dev/hidrawN` path for a HID device directory's `hidraw/hidrawN`
 /// child, or `None` if it has none (defensive; not seen in practice).
-fn hidraw_node(hid_dir: &Path) -> Option<PathBuf> {
+pub(crate) fn hidraw_node(hid_dir: &Path) -> Option<PathBuf> {
     let entry = std::fs::read_dir(hid_dir.join("hidraw")).ok()?.filter_map(|e| e.ok()).next()?;
     Some(Path::new("/dev").join(entry.file_name()))
 }
@@ -774,6 +815,27 @@ mod tests {
         r.extend_from_slice(params);
         r.resize(20, 0);
         r
+    }
+
+    #[test]
+    fn request_stops_at_an_error_reply_for_itself() {
+        let mut io = MockIo::default();
+        // The error form of a reply to feature index 0x11, function 0x20:
+        // 0xff where the index goes, then the index, fn|sw, and the code.
+        io.push(long_reply(0xff, 0xff, 0x11, &[0x20 | SW_ID, 0x02]));
+        // A later, valid-looking reply must not be consumed.
+        io.push(long_reply(0xff, 0x11, 0x20 | SW_ID, &[1]));
+        assert!(request(&mut io, 0xff, 0x11, 0x20, &[9, 9]).is_none());
+        assert_eq!(io.responses.len(), 1);
+    }
+
+    #[test]
+    fn request_skips_unsolicited_report_before_matching_reply() {
+        let mut io = MockIo::default();
+        io.push(long_reply(0xff, 0x11, 0x10, &[]));
+        io.push(long_reply(0xff, 0, 0x0a, &[0x11]));
+        assert_eq!(request(&mut io, 0xff, 0, 0, &[0x80, 0xb1]).unwrap()[0], 0x11);
+        assert_eq!(io.sent.len(), 1);
     }
 
     #[test]

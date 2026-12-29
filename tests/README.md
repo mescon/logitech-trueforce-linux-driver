@@ -7,10 +7,11 @@ the kernel or as ordinary C, with the same source either way:
 |---|---|---|
 | `mainline/hidpp_dd_effect_math.h` | envelope shaping, condition-effect force, force-to-wire mapping | `tests/effect-math` |
 | `mainline/hidpp_dd_texture_merge.h` | the engine-texture synthesis spliced into a native TrueForce stream | `tests/texture-merge` |
+| `mainline/hidpp_dd_ff_queue.h` | whether a queued force update can replace an older one | `tests/ff-queue` |
 
 Run one with `make -C tests/<name> run`. Each needs a C compiler and the
 kernel's uapi headers (`linux/input.h`), which every distribution ships. CI
-runs both on every push to the driver.
+runs them on every push to the driver.
 
 ## Why headers
 
