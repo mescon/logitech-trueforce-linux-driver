@@ -17,8 +17,8 @@ testers on EVO still sees a rare, brief freeze of the steering position; the
 log now records each such moment so it can be found. `LOGI_POLL_CACHE=0`
 switches the change off (#121, #74).
 
-**Security fix in a dependency.** `zbus` moves to 5.19.1 for
-RUSTSEC-2026-0724, and the GUI toolkit Slint moves from 1.17 to 1.19, which
+**Security fixes in a dependency.** `zbus` moves to 5.19.2 and `zvariant` to
+5.15.2 for RUSTSEC-2026-0724, RUSTSEC-2026-0740 and RUSTSEC-2026-0741, and the GUI toolkit Slint moves from 1.17 to 1.19, which
 removes two more advisories from the ignore list.
 
 **The number box beside a slider fits three digits.** At 100 the box was too
