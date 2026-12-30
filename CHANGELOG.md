@@ -5,6 +5,12 @@ changes to the sysfs surface, minor versions add supported wheels or
 new attributes, patch versions are bug fixes and documentation. Pre-1.0
 the contract is "it works on RS50 and G Pro as listed here".
 
+## Unreleased
+
+**FH6 surface texture no longer requires a rumble strip.** The simulator
+uses the game's surface-rumble values on ordinary surfaces as well, with
+the existing speed scaling and intensity controls.
+
 ## 0.43.8 - 2026-12-30
 
 **Assetto Corsa EVO and Competizione no longer stutter under the launcher.**

@@ -40,19 +40,15 @@ pub fn parse(packet: &[u8]) -> Option<(&'static str, Telemetry)> {
     // Keep the signed telemetry convention (-1, 0, 1, ...) used by the
     // other decoders. The captured FH6 drive included 0, 1, 2 and 3.
     let gear = (packet[319] as i16 - 1).clamp(-1, i8::MAX as i16) as i8;
-    let on_rumble_strip = [116, 120, 124, 128]
+    // SurfaceRumble is independent of WheelOnRumbleStrip in Data Out.
+    // Ordinary surfaces also supply it; requiring a strip flag discards
+    // those samples. RoadBumps already scales this by vehicle speed.
+    let surface_roughness = [148, 152, 156, 160]
         .into_iter()
-        .any(|offset| i32_at(packet, offset) == 1);
-    let surface_roughness = if on_rumble_strip {
-        [148, 152, 156, 160]
-            .into_iter()
-            .map(|offset| f32_at(packet, offset))
-            .filter(|v| v.is_finite())
-            .fold(0.0f32, f32::max)
-            .clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
+        .map(|offset| f32_at(packet, offset))
+        .filter(|v| v.is_finite())
+        .fold(0.0f32, f32::max)
+        .clamp(0.0, 1.0);
 
     Some((ID, Telemetry {
         rpm,
@@ -107,12 +103,60 @@ mod tests {
     }
 
     #[test]
-    fn road_roughness_requires_a_rumble_strip_flag() {
+    fn road_roughness_is_independent_of_strip_flags_for_each_wheel() {
+        for offset in [148, 152, 156, 160] {
+            for strip_mask in 0..16 {
+                let mut p = packet();
+                p[offset..offset + 4].copy_from_slice(&0.12f32.to_le_bytes());
+                for wheel in 0..4 {
+                    let flag = i32::from(strip_mask & (1 << wheel) != 0);
+                    p[116 + wheel * 4..120 + wheel * 4].copy_from_slice(&flag.to_le_bytes());
+                }
+                assert_eq!(parse(&p).unwrap().1.surface_roughness, 0.12);
+            }
+        }
+    }
+
+    #[test]
+    fn road_roughness_ignores_nonfinite_values_and_bounds_the_maximum() {
+        for (values, expected) in [
+            ([f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -1.0], 0.0),
+            ([f32::NAN, 0.12, 0.4, -1.0], 0.4),
+            ([0.1, 2.0, 0.3, 0.4], 1.0),
+        ] {
+            let mut p = packet();
+            for (offset, value) in [148, 152, 156, 160].into_iter().zip(values) {
+                p[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+            }
+            assert_eq!(parse(&p).unwrap().1.surface_roughness, expected);
+        }
         let mut p = packet();
-        p[148..152].copy_from_slice(&0.75f32.to_le_bytes());
-        assert_eq!(parse(&p).unwrap().1.surface_roughness, 0.0);
         p[116..120].copy_from_slice(&1i32.to_le_bytes());
-        assert_eq!(parse(&p).unwrap().1.surface_roughness, 0.75);
+        assert_eq!(parse(&p).unwrap().1.surface_roughness, 0.0);
+    }
+
+    #[test]
+    fn decoded_surface_drives_road_effect_and_settles_after_stopping() {
+        use crate::effects::{Effect, RoadBumps};
+        // Both returning to a smooth surface and stopping must settle.
+        for quiet_offset in [148, 256] {
+            let mut p = packet();
+            // Captured FH6 value on a surface with all four strip flags zero.
+            p[148..152].copy_from_slice(&0.12f32.to_le_bytes());
+            let mut effect = RoadBumps::new();
+            let mut out = vec![0.0; crate::synth::SAMPLE_RATE_HZ as usize];
+            effect.update(&parse(&p).unwrap().1, 1000.0);
+            effect.render(&mut out, 1.0);
+            assert!(out.iter().all(|s| s.is_finite() && s.abs() <= 0.12));
+            assert!(out.iter().any(|s| s.abs() > 0.001));
+            p[quiet_offset..quiet_offset + 4].copy_from_slice(&0f32.to_le_bytes());
+            out.fill(0.0);
+            effect.update(&parse(&p).unwrap().1, 1000.0);
+            effect.render(&mut out, 1.0);
+            assert!(out[out.len() / 2..].iter().all(|s| s.abs() < 0.00001));
+            p[0..4].copy_from_slice(&0i32.to_le_bytes());
+            assert!(parse(&p).is_none());
+        }
     }
 
     #[test]
