@@ -5,6 +5,13 @@ changes to the sysfs surface, minor versions add supported wheels or
 new attributes, patch versions are bug fixes and documentation. Pre-1.0
 the contract is "it works on RS50 and G Pro as listed here".
 
+## Unreleased
+
+**FH6 first gear and neutral are decoded correctly.** Forward gears retain
+their numbers, wire value 11 becomes neutral, and 0 remains reverse. The
+shift from first to second now uses the full driving-gear thump; entering
+or leaving neutral uses the gentler thump (#185).
+
 ## 0.43.8 - 2026-12-30
 
 **Assetto Corsa EVO and Competizione no longer stutter under the launcher.**
