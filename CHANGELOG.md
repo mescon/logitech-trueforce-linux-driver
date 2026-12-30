@@ -9,7 +9,9 @@ the contract is "it works on RS50 and G Pro as listed here".
 
 **FH6 surface texture no longer requires a rumble strip.** The simulator
 uses the game's surface-rumble values on ordinary surfaces as well, with
-the existing speed scaling and intensity controls.
+the existing speed scaling and intensity controls. The Road surface control
+now identifies FH6 as a source instead of claiming no supported game supplies
+the effect, and is shown as supported.
 
 ## 0.43.8 - 2026-12-30
 
