@@ -633,14 +633,13 @@ fn poll_sockets(socks: &[&UdpSocket]) {
     unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, POLL_TIMEOUT_MS) };
 }
 
-/// The stateful telemetry decoders. Only the formats that omit a redline
-/// (`f1`, `beamng`) need state; the rest parse purely per packet. Held
-/// across iterations so their running `max_rpm` survives, and reset when a
-/// stream is torn down so a new session re-learns.
+/// Stateful decoders: learned redlines and FH6 motion/event history. Reset
+/// when a stream is torn down so no previous car/session can create an event.
 #[derive(Default)]
 struct Decoders {
     f1: f1::Decoder,
     beamng: beamng::Decoder,
+    forza_horizon_6: forza_horizon_6::Decoder,
 }
 
 impl Decoders {
@@ -658,6 +657,7 @@ impl Decoders {
     fn reset(&mut self) {
         self.f1.reset();
         self.beamng.reset();
+        self.forza_horizon_6.reset();
     }
 }
 
@@ -800,7 +800,7 @@ pub fn run(cfg: &Config) -> Result<()> {
         drain(&cm_sock, &mut buf, |p| decoders.parse_codemasters_port(p), &mut latest);
         drain(&pc_sock, &mut buf, pcars::parse, &mut latest);
         drain(&bn_sock, &mut buf, |p| decoders.beamng.parse(p), &mut latest);
-        drain(&fh6_sock, &mut buf, forza_horizon_6::parse, &mut latest);
+        drain(&fh6_sock, &mut buf, |p| decoders.forza_horizon_6.parse(p), &mut latest);
         if let Some(listener) = &relay_sock {
             listener.drain(&mut buf, |pkt, peer| {
                 if let Some(sample) = relay::parse(pkt) {
@@ -1200,7 +1200,7 @@ pub fn run(cfg: &Config) -> Result<()> {
                 }
                 eprintln!("logi-tf-sim: stream stop ({}): {reason}", a.game);
             }
-            // A new session re-learns the running redlines from scratch.
+            // A new session re-learns redlines and clears FH6 event history.
             decoders.reset();
         }
     }

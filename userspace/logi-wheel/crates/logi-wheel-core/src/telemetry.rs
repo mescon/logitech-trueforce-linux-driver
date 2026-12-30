@@ -1,6 +1,59 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! The normalized telemetry sample all parsers decode into.
 
+/// Per-tyre FH6 measurements, ordered front-left, front-right, rear-left,
+/// rear-right. Missing/invalid suspension readings cannot imply loss of contact.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct TyreTelemetry {
+    pub slip_ratio: f32,
+    pub slip_angle: f32,
+    pub combined_slip: f32,
+    /// Radians per second, signed for reverse rotation.
+    pub rotation_speed: f32,
+    /// 0 is full extension; 1 is full compression.
+    pub suspension: Option<f32>,
+    /// Signed travel in metres; FH6 captures include negative values.
+    pub travel_m: Option<f32>,
+    pub in_puddle: bool,
+}
+
+/// Extra vehicle measurements available from FH6. Other sources leave this
+/// absent; the relay wire format is unchanged. These are measurements, not
+/// ABS/TCS activation indicators or a steering-torque command.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct VehicleTelemetry {
+    pub timestamp_ms: u32,
+    pub car_id: i32,
+    pub tyres: [TyreTelemetry; 4],
+    /// Local axes: right, up, forward. Metres/second squared.
+    pub acceleration: Option<[f32; 3]>,
+    /// Local velocity, metres/second.
+    pub velocity: Option<[f32; 3]>,
+    pub cylinders: Option<u8>,
+    pub power_w: Option<f32>,
+    pub torque_nm: Option<f32>,
+    pub boost_psi: Option<f32>,
+    pub smashable_delta_v: f32,
+    pub smashable_mass: f32,
+}
+
+/// A recent accepted impact. Its identity and original magnitude survive
+/// packet draining; the source expires the magnitude after a bounded window.
+/// This is local decoder state, not an addition to the relay wire format.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ImpactEvent {
+    pub sequence: u32,
+    pub magnitude_g: f32,
+}
+
+/// A confirmed inferred touchdown, retained briefly across packet draining.
+/// Separate identity keeps ordinary compression from replaying a landing.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct LandingEvent {
+    pub sequence: u32,
+    pub amount: f32,
+}
+
 /// One decoded telemetry sample, normalized across wire formats.
 /// `Default` is the inert sample: engine stopped, nothing intervening,
 /// nothing hit. Parsers build on it with `..Default::default()` so adding a
@@ -47,7 +100,8 @@ pub struct Telemetry {
     pub abs_active: bool,
     /// Traction or stability control is intervening.
     pub traction_control: bool,
-    /// Driven-wheel slip, 0 none .. 1 fully broken away. Sources that only
+    /// Tyre slip, 0 none .. 1 fully broken away. FH6 includes wheelspin,
+    /// braking lock and sliding across all four tyres. Sources that only
     /// report a warning lamp set this to a nominal level instead.
     pub wheel_slip: f32,
     /// All wheels off the ground.
@@ -58,4 +112,19 @@ pub struct Telemetry {
     pub impact_g: f32,
     /// DRS (or any push-to-pass equivalent) is open.
     pub drs_active: bool,
+    /// FH6 source measurements; absent for existing telemetry producers.
+    pub vehicle: Option<VehicleTelemetry>,
+    /// Inferred suspension/landing impulse, 0..1, with a bounded decay.
+    pub suspension_bump: f32,
+    /// FH6 suspension event sequence. New compression/landing events advance
+    /// it even at equal strength. None keeps legacy level-based behaviour.
+    pub suspension_event: Option<u32>,
+    /// FH6 inferred touchdown identity/strength, retained for 120 ms.
+    /// Local decoder state; absent from the relay wire format.
+    pub landing_event: Option<LandingEvent>,
+    /// Per-tyre puddle coverage scaled by speed, 0..1.
+    pub water_level: f32,
+    /// FH6 accepted impact identity/peak, retained for 120 ms. None keeps
+    /// legacy level-based collision detection for existing sources.
+    pub impact_event: Option<ImpactEvent>,
 }

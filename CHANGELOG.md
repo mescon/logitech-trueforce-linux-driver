@@ -5,6 +5,30 @@ changes to the sysfs surface, minor versions add supported wheels or
 new attributes, patch versions are bug fixes and documentation. Pre-1.0
 the contract is "it works on RS50 and G Pro as listed here".
 
+## Unreleased
+
+**FH6 telemetry drives more simulated TrueForce effects.** Per-tyre slip,
+suspension bumps, distinct landing jolts, inferred airborne quieting,
+smashable/body impacts, puddle texture and vehicle-specific engine
+cylinder/load response now feed the simulator. Suspension and water have
+individual controls. Local G923 Xbox tests covered isolated effects, mixed
+driving, breakable/wall contacts and Festival Leap landings; inference remains
+heuristic. Existing steering FFB and captured TrueForce priority are retained.
+
+**Simulated TrueForce controls explain multiplied strengths.** Setup shows
+how master, game and individual levels combine and how to apply changes.
+
+**FH6 surface texture no longer requires a rumble strip.** The simulator
+uses the game's surface-rumble values on ordinary surfaces as well, with
+the existing speed scaling and intensity controls. The Road surface control
+now identifies FH6 as a source instead of claiming no supported game supplies
+the effect, and is shown as supported.
+
+**FH6 first gear and neutral are decoded correctly.** Forward gears retain
+their numbers, wire value 11 becomes neutral, and 0 remains reverse. The
+shift from first to second now uses the full driving-gear thump; entering
+or leaving neutral uses the gentler thump (#185).
+
 ## 0.43.8 - 2026-12-30
 
 **Assetto Corsa EVO and Competizione no longer stutter under the launcher.**
