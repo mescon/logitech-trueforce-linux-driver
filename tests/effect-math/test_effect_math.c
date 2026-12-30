@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "hidpp_dd_effect_math.h"
+#include "dd_lg4ff_condition_math.h"
 
 static int failures;
 #define CHECK(cond, ...) do { \
@@ -237,6 +238,105 @@ static void test_wire_mapping_is_offset_binary_and_saturates(void)
 	CHECK(hidpp_dd_force_to_offset_binary(-100000) == 0x0000, "under-range saturates, never wraps");
 }
 
+/* ---- G923 classic engine: software condition force -------------------- */
+
+#define MS 1000000LL
+
+static void test_tracker_primes_at_rest(void)
+{
+	struct dd_lg4ff_vel_tracker t;
+	memset(&t, 0, sizeof(t));
+	CHECK(dd_lg4ff_vel_update(&t, 0x9000, 0, 0) == 0, "first sample has no velocity");
+}
+
+static void test_tracker_uses_real_time_between_reports(void)
+{
+	struct dd_lg4ff_vel_tracker t;
+	memset(&t, 0, sizeof(t));
+	dd_lg4ff_vel_update(&t, 0x8000, 0, 0);
+	/* 20 counts over 2.5 ms is 8 counts per ms, whenever the tick lands. */
+	s32 v = dd_lg4ff_vel_update(&t, 0x8000 + 20, 5 * MS / 2, 3 * MS);
+	CHECK(v == 8, "20 counts in 2.5 ms (got %d)", v);
+	v = dd_lg4ff_vel_update(&t, 0x8000 - 20, 5 * MS, 6 * MS);
+	CHECK(v == -16, "40 counts back in 2.5 ms (got %d)", v);
+}
+
+static void test_tracker_holds_then_stops(void)
+{
+	struct dd_lg4ff_vel_tracker t;
+	memset(&t, 0, sizeof(t));
+	dd_lg4ff_vel_update(&t, 0x8000, 0, 0);
+	dd_lg4ff_vel_update(&t, 0x8010, 2 * MS, 2 * MS);
+	CHECK(dd_lg4ff_vel_update(&t, 0x8010, 2 * MS, 6 * MS) == 8,
+	      "held between reports");
+	CHECK(dd_lg4ff_vel_update(&t, 0x8010, 2 * MS, 10 * MS) == 0,
+	      "zero once no report has moved it for the hold time");
+}
+
+static void test_tracker_keeps_direction_of_slow_motion(void)
+{
+	struct dd_lg4ff_vel_tracker t;
+	memset(&t, 0, sizeof(t));
+	dd_lg4ff_vel_update(&t, 0x8000, 0, 0);
+	CHECK(dd_lg4ff_vel_update(&t, 0x8001, 20 * MS, 20 * MS) == 1, "slow right");
+	CHECK(dd_lg4ff_vel_update(&t, 0x8000, 40 * MS, 40 * MS) == -1, "slow left");
+}
+
+static void test_damper_opposes_motion(void)
+{
+	struct ff_condition_effect c;
+	memset(&c, 0, sizeof(c));
+	c.right_coeff = 0x4000;
+	c.left_coeff = 0x4000;
+	c.right_saturation = 0xffff;
+	c.left_saturation = 0xffff;
+	s32 right = dd_lg4ff_condition_software(FF_DAMPER, &c, 0, 10, 100, 100);
+	s32 left = dd_lg4ff_condition_software(FF_DAMPER, &c, 0, -10, 100, 100);
+	CHECK(right < 0, "turning right is resisted leftwards (got %d)", right);
+	CHECK(left == -right, "symmetric (got %d vs %d)", left, right);
+	CHECK(dd_lg4ff_condition_software(FF_DAMPER, &c, 0x4000, 0, 100, 100) == 0,
+	      "a still rim feels no damper wherever it is");
+}
+
+static void test_friction_and_inertia_play_as_damper(void)
+{
+	struct ff_condition_effect c;
+	memset(&c, 0, sizeof(c));
+	c.right_coeff = 0x4000;
+	c.left_coeff = 0x4000;
+	c.right_saturation = 0xffff;
+	c.left_saturation = 0xffff;
+	s32 d = dd_lg4ff_condition_software(FF_DAMPER, &c, 0, 10, 100, 100);
+	CHECK(dd_lg4ff_condition_software(FF_FRICTION, &c, 0, 10, 100, 100) == d, "friction");
+	CHECK(dd_lg4ff_condition_software(FF_INERTIA, &c, 0, 10, 100, 100) == d, "inertia");
+}
+
+static void test_spring_and_levels(void)
+{
+	struct ff_condition_effect c;
+	memset(&c, 0, sizeof(c));
+	c.right_coeff = 0x4000;
+	c.left_coeff = 0x4000;
+	c.right_saturation = 0xffff;
+	c.left_saturation = 0xffff;
+	s32 full = dd_lg4ff_condition_software(FF_SPRING, &c, 0x2000, 0, 100, 100);
+	s32 part = dd_lg4ff_condition_software(FF_SPRING, &c, 0x2000, 0, 30, 100);
+	CHECK(full < 0, "spring pulls back from the right (got %d)", full);
+	CHECK(part == full * 30 / 100, "spring_level scales it (got %d of %d)", part, full);
+	CHECK(dd_lg4ff_condition_software(FF_DAMPER, &c, 0, 10, 100, 0) == 0,
+	      "damper_level 0 silences the damper");
+	CHECK(dd_lg4ff_condition_software(FF_CONSTANT, &c, 0x2000, 10, 100, 100) == 0,
+	      "not a condition effect");
+}
+
+static void test_condition_scale_applies_gain_and_saturates(void)
+{
+	CHECK(dd_lg4ff_condition_scale(-1000, 0xffff) == -1000, "full gain is identity");
+	CHECK(dd_lg4ff_condition_scale(-1000, 0) == 0, "zero gain is silence");
+	CHECK(dd_lg4ff_condition_scale(-100000, 0xffff) == S16_MIN, "saturates low");
+	CHECK(dd_lg4ff_condition_scale(100000, 0xffff) == S16_MAX, "saturates high");
+}
+
 int main(void)
 {
 	test_no_envelope_passes_magnitude_through();
@@ -253,6 +353,14 @@ int main(void)
 	test_rest_reads_exactly_zero();
 	test_filter_is_sign_symmetric();
 	test_wire_mapping_is_offset_binary_and_saturates();
+	test_tracker_primes_at_rest();
+	test_tracker_uses_real_time_between_reports();
+	test_tracker_holds_then_stops();
+	test_tracker_keeps_direction_of_slow_motion();
+	test_damper_opposes_motion();
+	test_friction_and_inertia_play_as_damper();
+	test_spring_and_levels();
+	test_condition_scale_applies_gain_and_saturates();
 	if (failures) {
 		fprintf(stderr, "%d failure(s)\n", failures);
 		return 1;

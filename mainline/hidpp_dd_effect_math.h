@@ -49,8 +49,8 @@ typedef int16_t s16;  typedef int32_t s32; typedef int64_t s64;
  * Works in signed domain so the sign of the input magnitude is preserved
  * through the attack/fade scaling.
  */
-static s32 hidpp_dd_apply_envelope(const struct ff_envelope *env,
-			       s32 magnitude, u32 elapsed_ms, u32 length_ms)
+static inline s32 hidpp_dd_apply_envelope(const struct ff_envelope *env,
+				      s32 magnitude, u32 elapsed_ms, u32 length_ms)
 {
 	s32 abs_mag;
 	s32 scaled;
@@ -135,8 +135,8 @@ static s32 hidpp_dd_apply_envelope(const struct ff_envelope *env,
  * reuse struct ff_condition_effect with identical field semantics;
  * only what gets fed in as `metric` differs.
  */
-static s32 hidpp_dd_condition_force(const struct ff_condition_effect *c,
-				s32 metric)
+static inline s32 hidpp_dd_condition_force(const struct ff_condition_effect *c,
+				       s32 metric)
 {
 	s32 half_db = (s32)c->deadband >> 1;
 	s32 delta;
@@ -200,8 +200,8 @@ static s32 hidpp_dd_condition_force(const struct ff_condition_effect *c,
  * snaps to it, so a wheel at rest reads an acceleration of exactly zero
  * instead of the residue an integer division leaves behind.
  */
-static s32 hidpp_dd_accel_filter(s32 *vel_slow_q8, s32 vel, u32 dt_ms,
-				 u32 tau_ms)
+static inline s32 hidpp_dd_accel_filter(s32 *vel_slow_q8, s32 vel, u32 dt_ms,
+					u32 tau_ms)
 {
 	s32 v_q8 = vel * 256;
 	s32 diff = v_q8 - *vel_slow_q8;
@@ -220,7 +220,7 @@ static s32 hidpp_dd_accel_filter(s32 *vel_slow_q8, s32 vel, u32 dt_ms,
  * s16 range first, so an out-of-range sum saturates at the stops rather
  * than wrapping to the opposite side.
  */
-static u16 hidpp_dd_force_to_offset_binary(s32 force)
+static inline u16 hidpp_dd_force_to_offset_binary(s32 force)
 {
 	force = clamp(force, (s32)S16_MIN, (s32)S16_MAX);
 	return (u16)(force + 0x8000);
