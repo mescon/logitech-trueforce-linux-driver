@@ -91,7 +91,9 @@ fn extra_measurements_use_fh6_offsets_and_keep_signed_travel() {
     assert_eq!(v.torque_nm, Some(250.0));
     assert_eq!(v.boost_psi, Some(9.0));
     assert_eq!((v.smashable_delta_v, v.smashable_mass), (2.0, 100.0));
-    for i in 0..4 { assert_eq!(v.tyres[i].travel_m, Some(-0.01 * (i + 1) as f32)); }
+    for (i, tyre) in v.tyres.iter().enumerate() {
+        assert_eq!(tyre.travel_m, Some(-0.01 * (i + 1) as f32));
+    }
 }
 
 #[test]
