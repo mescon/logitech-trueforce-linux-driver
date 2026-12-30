@@ -81,3 +81,62 @@ controlled surface observations, repeatability checks, build/hardware versions,
 and the hardware A/B result with any limitations. A previous generic "feedback
 worked" report does not meet this gate. Do not post intermediate troubleshooting
 results to the unrelated gear-mapping discussion.
+
+## Recorded validation — 2026-12-29
+
+Decoder/effect code tested: `01be2e3` (`logi-tf-sim 0.43.8`, based on
+`v0.43.8`). Logitech G923 Xbox (`046d:c26e`), driver v0.43.7 with
+`g923_xbox_dd_engine=1`, Linux `7.3.11-zen1-2-zen`, Arch Linux. Game capture:
+FH6 Steam build `26910878`, GE-Proton11-20, 2022 Miata RF (car ordinal 3823).
+
+The original saved drive reproduces 292 moving packets with nonzero rumble and
+no strip flags, out of 810 moving packets (>1 m/s). At unit effect gain, the
+old gate yields zero road-only output; the revised decoder yields nonzero
+output. Two offline runs produce byte-identical CSV.
+
+A new passive recording used the same car on pavement, then mixed grass/dirt/
+water, then pavement again. The tester reported the terrain variation, so the
+middle run is **not** labelled as a pure grass test. In the common 8–14 m/s
+speed band, selecting packets with no puddle indication and zero smashable
+velocity loss gives:
+
+| Recording | Selected packets | Maximum per-tyre surface rumble |
+| --- | ---: | --- |
+| Pavement A | 1,584 | 0 in every selected packet |
+| Mixed off-road | 1,104 | 0.6 in 1,102 packets; 0.12 in 2 packets |
+| Pavement B | 162 | 0 in every selected packet |
+
+All three runs report zero strip flags. The comparison establishes ordinary
+surface rumble without a strip; it does not identify the exact off-road material
+or independently exclude every slip/airborne event. The first paved run also
+has a brief nonzero low-speed start, outside the selected comparison band.
+
+A supervised automated bench replay then fed the **same recorded packets** to
+the temporary decoder build on a separate UDP port. Engine and other simulated
+layers were muted for the road check. The harness kept a zero-torque evdev
+session open, monitored the physical steering axis with a 20-degree abort
+threshold, and terminated the simulator after a stationary tail. A separate
+engine-only positive control was felt. USB monitoring confirmed valid sample
+packets and successful OUT completions.
+
+The isolated road effect was imperceptible at the tester's usual 9.9% effective
+intensity, including with the road layer at 100%. At **30% master, 100% per-game,
+100% road-layer gain**, the tester reported it was gently perceptible, similar
+to the preceding engine control, and settled promptly. The final four-second
+road replay followed by three seconds at rest completed with under 0.1 degrees
+of observed steering movement, no USB completion errors, and zero-valued
+sample windows during the stationary tail. The daemon entered standby, stopped
+after its telemetry timeout, and exited cleanly.
+
+This validates the decoded signal and isolated physical texture for this
+hardware/configuration. The final bench check ran with FH6 closed; simultaneous
+in-game steering FFB and subjective driving latency were not revalidated by
+that replay. No defaults, synthesis gains, or installed simulator were changed
+by this patch. The temporary test gains are **not** proposed defaults.
+
+Capture SHA-256 values (raw recordings retained locally):
+
+- Original drive: `de320c00752c67de645f020d9a28c43b705ef749d3be952f919283d0a08e5681`
+- Pavement A: `089fd68cd1829d241b9698caa4ee0e2e1b57597e62646ada1418415c6ae641a6`
+- Mixed off-road: `8259cb80577fc38cdf093e9bae0b287dde63f2979ae0c2986ac3d411257a4d10`
+- Pavement B: `b3a46e076a9bfc51d1fcd7771930ffdd0f0f5688fa60357d07f9f6c705d0131e`
