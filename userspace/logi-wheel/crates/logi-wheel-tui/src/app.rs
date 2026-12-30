@@ -6068,7 +6068,7 @@ mod tests {
         use crossterm::event::KeyCode;
         let mut a = tf_setup_app();
         enter_setup(&mut a, SetupSection::SimTf);
-        assert!(!a.tf_effects_open, "ten layers stay folded until asked for");
+        assert!(!a.tf_effects_open, "layers stay folded until asked for");
         a.on_key(KeyCode::Char('l'));
         assert!(a.tf_effects_open);
         assert_eq!(a.tf_selected_effect().key, "engine");
@@ -6078,7 +6078,7 @@ mod tests {
         assert_eq!(a.tf_selected_effect().key, "engine");
         // Wraps rather than sticking at the ends.
         a.on_key(KeyCode::Char('['));
-        assert_eq!(a.tf_selected_effect().key, "drs", "walking back off the top wraps");
+        assert_eq!(a.tf_selected_effect().key, tfsim::EFFECTS.last().unwrap().key, "walking back off the top wraps");
         a.on_key(KeyCode::Char(']'));
         assert_eq!(a.tf_selected_effect().key, "engine");
     }

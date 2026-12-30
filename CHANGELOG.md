@@ -7,6 +7,17 @@ the contract is "it works on RS50 and G Pro as listed here".
 
 ## Unreleased
 
+**FH6 telemetry drives more simulated TrueForce effects.** Per-tyre slip,
+suspension bumps, distinct landing jolts, inferred airborne quieting,
+smashable/body impacts, puddle texture and vehicle-specific engine
+cylinder/load response now feed the simulator. Suspension and water have
+individual controls. Local G923 Xbox tests covered isolated effects, mixed
+driving, breakable/wall contacts and Festival Leap landings; inference remains
+heuristic. Existing steering FFB and captured TrueForce priority are retained.
+
+**Simulated TrueForce controls explain multiplied strengths.** Setup shows
+how master, game and individual levels combine and how to apply changes.
+
 **FH6 surface texture no longer requires a rumble strip.** The simulator
 uses the game's surface-rumble values on ordinary surfaces as well, with
 the existing speed scaling and intensity controls. The Road surface control

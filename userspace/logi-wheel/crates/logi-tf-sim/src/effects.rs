@@ -4,7 +4,7 @@
 //! The engine note ([`crate::synth`]) is one layer of what a wheel can be
 //! told to feel. This module adds the rest: the limiters, the drivetrain
 //! events, the surface, and the impacts. Each is an [`Effect`] that reads
-//! the normalized [`Telemetry`] sample and writes 1 kHz audio into the
+//! the normalized [`Telemetry`] sample and writes samples at [`SAMPLE_RATE_HZ`] into the
 //! stream, and [`Mixer`] sums them.
 //!
 //! ## What is real and what is inert
@@ -13,23 +13,21 @@
 //! channel to the value meaning "not happening", so an effect whose input no
 //! format supplies produces silence rather than a guess. That is deliberate:
 //! it lets the whole set ship now and light up per format as the decoders
-//! learn to fill the channels, instead of holding all ten back for the
+//! learn to fill the channels, instead of holding the other layers back for the
 //! slowest one.
 //!
-//! Today OutGauge (BeamNG and anything else speaking it) feeds the engine,
-//! both limiters, gear shifts, ABS and traction. Nothing yet feeds surface
-//! roughness, impacts, airborne or DRS, so [`RoadBumps`], [`Collision`],
-//! [`Airborne`] and [`Drs`] are silent everywhere until a decoder supplies
-//! them. They are implemented rather than deferred because the missing part
-//! is a decoder field, not the effect.
+//! OutGauge feeds the engine, limiters, gear shifts, ABS and traction. FH6
+//! additionally supplies per-tyre slip, surface, suspension and puddle data,
+//! inferred flight/impact events, and engine character/load. Its inferred
+//! events are haptic approximations, not game-provided activation flags.
 //!
 //! ## Two layers, not one sum
 //!
 //! Most effects add. Airborne does not: with the wheels off the ground there
 //! is no road to feel, so it attenuates rather than contributes. The mixer
-//! therefore keeps a continuous layer (engine, limiters, surface, slip) apart
-//! from transients (shifts, clicks, impacts), applies ducking to the
-//! continuous layer alone, and sums after. An impact must still be felt
+//! therefore keeps contact texture (surface, slip, water) apart from engine
+//! and transients (shifts, clicks, impacts), applies ducking to contact
+//! texture alone, and sums after. An impact must still be felt
 //! mid-flight, which is exactly what that split buys.
 //!
 //! ## The 1 kHz ceiling
@@ -98,11 +96,13 @@ pub enum EffectId {
     Airborne,
     Collision,
     Drs,
+    Suspension,
+    Water,
 }
 
 impl EffectId {
     /// Every effect, in mix order.
-    pub const ALL: [EffectId; 10] = [
+    pub const ALL: [EffectId; 12] = [
         EffectId::Engine,
         EffectId::RevLimiter,
         EffectId::PitLimiter,
@@ -113,6 +113,8 @@ impl EffectId {
         EffectId::Airborne,
         EffectId::Collision,
         EffectId::Drs,
+        EffectId::Suspension,
+        EffectId::Water,
     ];
 
     /// The config key suffix, as in `effect_rev_limiter`.
@@ -128,6 +130,8 @@ impl EffectId {
             EffectId::Airborne => "airborne",
             EffectId::Collision => "collision",
             EffectId::Drs => "drs",
+            EffectId::Suspension => "suspension",
+            EffectId::Water => "water",
         }
     }
 
@@ -155,6 +159,8 @@ impl EffectId {
             EffectId::TractionLoss => 50,
             EffectId::RoadBumps => 40,
             EffectId::Drs => 40,
+            EffectId::Suspension => 25,
+            EffectId::Water => 25,
         }
     }
 }
@@ -232,6 +238,11 @@ pub trait Effect {
     /// Attenuation to apply to the continuous layer, 1.0 being none.
     fn duck(&self) -> f32 {
         1.0
+    }
+
+    /// Contact texture quiets in flight. Engine and event cues stay audible.
+    fn ground_contact(&self) -> bool {
+        false
     }
 }
 
@@ -375,6 +386,8 @@ pub struct EnginePulse {
     synth: EngineSynth,
     scratch: Vec<f32>,
     note: EngineNote,
+    fallback_cylinders: u8,
+    load: OnePole,
 }
 
 impl EnginePulse {
@@ -383,6 +396,8 @@ impl EnginePulse {
             synth: EngineSynth::new(),
             scratch: Vec::new(),
             note: EngineNote { rpm: 0.0, throttle: 0.0, cylinders, pitch_scale },
+            fallback_cylinders: cylinders,
+            load: OnePole::default(),
         }
     }
 }
@@ -392,12 +407,34 @@ impl Effect for EnginePulse {
         EffectId::Engine
     }
 
-    fn update(&mut self, tel: &Telemetry, _block_ms: f32) {
+    fn update(&mut self, tel: &Telemetry, block_ms: f32) {
         // A sample above the redline is either a decoder artefact or a
         // learned redline that has not caught up yet; either way, let the
         // note run slightly over rather than track it anywhere.
         self.note.rpm = if tel.max_rpm > 0.0 { tel.rpm.min(tel.max_rpm * 1.05) } else { tel.rpm };
         self.note.throttle = tel.throttle;
+        self.note.cylinders = self.fallback_cylinders;
+        if let Some(v) = tel.vehicle {
+            self.note.cylinders = v.cylinders.unwrap_or(self.fallback_cylinders);
+            // Bounded load proxies, not a claimed percentage of this car's
+            // maximum torque. Signed overrun remains a loaded engine.
+            let torque = v.torque_nm.map(|t| t.abs() / (t.abs() + 200.0));
+            let power = v.power_w.map(|p| p.abs() / (p.abs() + 100_000.0));
+            let measured = match (torque, power) {
+                (Some(t), Some(p)) => Some(0.7 * t + 0.3 * p),
+                (Some(t), None) => Some(t),
+                (None, Some(p)) => Some(p),
+                _ => None,
+            };
+            if let Some(load) = measured {
+                // Positive boost adds a small load-dependent emphasis;
+                // vacuum or missing boost cannot invert or mute the signal.
+                let boost = v.boost_psi.unwrap_or(0.0).max(0.0);
+                let target = (load * (1.0 + 0.15 * boost / (boost + 10.0))).clamp(0.0, 1.0);
+                let smooth = self.load.step(target, smoothing_for_block(60.0, block_ms));
+                self.note.throttle = (0.4 * tel.throttle + 0.6 * smooth).clamp(0.0, 1.0);
+            }
+        }
     }
 
     fn render(&mut self, out: &mut [f32], gain: f32) {
@@ -729,6 +766,8 @@ impl Effect for TractionLoss {
             *slot += n * level * 0.8 * gain;
         }
     }
+
+    fn ground_contact(&self) -> bool { true }
 }
 
 /// Surface texture under the tyres.
@@ -781,6 +820,91 @@ impl Effect for RoadBumps {
             *slot += n * level * gain;
         }
     }
+
+    fn ground_contact(&self) -> bool { true }
+}
+
+/// A short suspension/landing jolt. The decoder has already combined the
+/// four travel velocities and retained brief peaks across UDP draining.
+#[derive(Default)]
+pub struct Suspension {
+    burst: Burst,
+    last_landing: Option<u32>,
+    landing_active: bool,
+    last: f32,
+    last_event: Option<u32>,
+}
+
+impl Effect for Suspension {
+    fn id(&self) -> EffectId { EffectId::Suspension }
+
+    fn update(&mut self, tel: &Telemetry, _block_ms: f32) {
+        let amount = tel.suspension_bump.clamp(0.0, 1.0);
+        let new_event = match tel.suspension_event {
+            Some(event) => self.last_event.map_or(event != 0, |old| old != event),
+            None => amount > self.last + 0.01,
+        };
+        let landing = tel.landing_event.filter(|event| {
+            event.amount > 0.02 && self.last_landing != Some(event.sequence)
+        });
+        if let Some(event) = landing {
+            // A confirmed touchdown needs a distinct thump amid driving FFB.
+            // Use the bounded 55–80 Hz / 180–300 ms shape validated for FH6
+            // contacts, scaled by landing strength. This is a haptic cue,
+            // not a reconstruction of suspension forces or steering torque.
+            let strength = event.amount.clamp(0.0, 1.0);
+            let len = 180.0 + 120.0 * strength;
+            // Festival Leap testing found the full-strength cue distinct
+            // but too mild in the engine mix. Raise only landing amplitude;
+            // master/layer gains and the mixer limiter still bound output.
+            self.burst.fire(1.25 * strength, 80.0 - 25.0 * strength, len * 0.4, len);
+            self.landing_active = true;
+        } else if amount > 0.02 && new_event
+            && !(self.landing_active && self.burst.remaining > 0)
+        {
+            self.burst.fire(amount * 0.6, 70.0, 35.0, 160.0);
+            self.landing_active = false;
+        }
+        self.last_landing = tel.landing_event.map(|event| event.sequence);
+        self.last = amount;
+        self.last_event = tel.suspension_event;
+    }
+
+    fn render(&mut self, out: &mut [f32], gain: f32) { self.burst.render(out, gain); }
+    fn continuous(&self) -> bool { false }
+}
+
+/// Speed-scaled puddle texture, not an aquaplaning or steering-force model.
+pub struct Water {
+    level: f32,
+    smooth: OnePole,
+    filter: OnePole,
+    noise: Noise,
+}
+
+impl Default for Water {
+    fn default() -> Self {
+        Self {
+            level: 0.0,
+            smooth: OnePole::default(),
+            filter: OnePole::default(),
+            noise: Noise::new(0xCAFE_2048),
+        }
+    }
+}
+
+impl Effect for Water {
+    fn id(&self) -> EffectId { EffectId::Water }
+    fn update(&mut self, tel: &Telemetry, _block_ms: f32) {
+        self.level = tel.water_level.clamp(0.0, 1.0);
+    }
+    fn render(&mut self, out: &mut [f32], gain: f32) {
+        for slot in out {
+            let level = self.smooth.step(self.level, smoothing_for(40.0));
+            *slot += self.filter.step(self.noise.next(), 0.16) * level * 0.7 * gain;
+        }
+    }
+    fn ground_contact(&self) -> bool { true }
 }
 
 /// Wheels off the ground: attenuate the road rather than add to it.
@@ -798,13 +922,11 @@ impl Airborne {
     }
 }
 
-// The relay sets `Telemetry::airborne` from Assetto Corsa Competizione's
-// wheel loads as of 0.30.0, so this layer can now run. Two things about it
-// are still unverified and worth knowing before tuning anything: whether
-// that game populates the field at all (the relay's gate is built so that
-// either answer is safe, not so that one of them is right), and this
-// layer's gain, which was chosen when nothing could reach the layer and has
-// therefore never been heard by anyone.
+// The ACC relay can derive `Telemetry::airborne` from wheel loads; its
+// in-game field availability remains source-specific. FH6 instead infers it
+// from sustained suspension extension and motion. Controlled FH6 packet
+// replay verified this duck's quieting/return on a G923 Xbox, not the
+// accuracy of the real-flight classifier or a universal depth calibration.
 impl Effect for Airborne {
     fn id(&self) -> EffectId {
         EffectId::Airborne
@@ -833,6 +955,7 @@ impl Effect for Airborne {
 pub struct Collision {
     burst: Burst,
     last_g: f32,
+    last_event: Option<u32>,
 }
 
 /// Impacts below this are kerbs and rumble strips, not crashes.
@@ -842,7 +965,7 @@ const COLLISION_FULL_G: f32 = 12.0;
 
 impl Collision {
     pub fn new() -> Self {
-        Collision { burst: Burst::default(), last_g: 0.0 }
+        Collision { burst: Burst::default(), last_g: 0.0, last_event: None }
     }
 }
 
@@ -858,19 +981,31 @@ impl Effect for Collision {
     }
 
     fn update(&mut self, tel: &Telemetry, _block_ms: f32) {
-        let g = tel.impact_g.max(0.0);
+        let (g, new_event) = match tel.impact_event {
+            Some(event) => (event.magnitude_g.max(0.0), self.last_event != Some(event.sequence)),
+            None => (tel.impact_g.max(0.0), tel.impact_g > self.last_g),
+        };
         // Fire on the rising edge only. A sustained scrape along a wall
         // reports a high g for many samples, and re-arming every sample
         // would turn one long contact into a continuous roar.
-        if g >= COLLISION_MIN_G && g > self.last_g {
+        if g >= COLLISION_MIN_G && new_event {
             let span = COLLISION_FULL_G - COLLISION_MIN_G;
             let scaled = ((g - COLLISION_MIN_G) / span).clamp(0.0, 1.0);
-            // Bigger hits are lower and longer, the way mass sounds.
-            let freq = 60.0 - 25.0 * scaled;
-            let len = 90.0 + 160.0 * scaled;
-            self.burst.fire(0.5 + 0.5 * scaled, freq, len * 0.4, len);
+            // FH6's tiny breakable masses produce proxies just over the
+            // threshold. A brief 60 Hz tick was barely perceptible on the
+            // G923 alongside steering FFB. Give accepted FH6 contacts a
+            // longer, firmer texture pulse, with a stronger wall/body hit.
+            // This is a haptic design, not a reconstruction of crash torque.
+            // Existing producers retain their previous collision waveform.
+            let (amp, freq, len) = if tel.impact_event.is_some() {
+                (0.65 + 0.35 * scaled, 80.0 - 25.0 * scaled, 180.0 + 120.0 * scaled)
+            } else {
+                (0.5 + 0.5 * scaled, 60.0 - 25.0 * scaled, 90.0 + 160.0 * scaled)
+            };
+            self.burst.fire(amp, freq, len * 0.4, len);
         }
         self.last_g = g;
+        self.last_event = tel.impact_event.map(|event| event.sequence);
     }
 
     fn render(&mut self, out: &mut [f32], gain: f32) {
@@ -939,6 +1074,10 @@ pub struct Mixer {
     gains: EffectGains,
     continuous: Vec<f32>,
     transient: Vec<f32>,
+    cylinders: u8,
+    pitch_scale: f32,
+    engine_only: bool,
+    vehicle_session: Option<(i32, u32)>,
 }
 
 impl Mixer {
@@ -959,8 +1098,13 @@ impl Mixer {
             Box::new(Airborne::new(depth)),
             Box::new(Collision::new()),
             Box::new(Drs::new()),
+            Box::new(Suspension::default()),
+            Box::new(Water::default()),
         ];
-        Mixer { effects, gains, continuous: Vec::new(), transient: Vec::new() }
+        Mixer {
+            effects, gains, continuous: Vec::new(), transient: Vec::new(),
+            cylinders, pitch_scale, engine_only: false, vehicle_session: None,
+        }
     }
 
     /// Only the engine layer, for the `effects=off` case.
@@ -970,6 +1114,10 @@ impl Mixer {
             gains,
             continuous: Vec::new(),
             transient: Vec::new(),
+            cylinders,
+            pitch_scale,
+            engine_only: true,
+            vehicle_session: None,
         }
     }
 
@@ -981,6 +1129,24 @@ impl Mixer {
         if count == 0 {
             return;
         }
+        let session = tel.vehicle.map(|v| (v.car_id, v.timestamp_ms));
+        let changed = match (self.vehicle_session, session) {
+            (Some((old_car, old_time)), Some((car, time))) => {
+                old_car != car || time.wrapping_sub(old_time) > 250
+            }
+            (Some(_), None) => true,
+            _ => false,
+        };
+        if changed {
+            // New cars/resumed streams establish a fresh gear, engine load,
+            // noise envelope and event history; never replay the old burst.
+            *self = if self.engine_only {
+                Self::engine_only(self.cylinders, self.pitch_scale, self.gains)
+            } else {
+                Self::new(self.cylinders, self.pitch_scale, self.gains)
+            };
+        }
+        self.vehicle_session = session;
         let intensity = intensity.clamp(0.0, 1.0);
         let block_ms = count as f32 * 1000.0 / SAMPLE_RATE_HZ;
 
@@ -1001,7 +1167,7 @@ impl Mixer {
         for effect in &mut self.effects {
             let gain = self.gains.scale(effect.id());
             let buf =
-                if effect.continuous() { &mut self.continuous } else { &mut self.transient };
+                if effect.ground_contact() { &mut self.continuous } else { &mut self.transient };
             effect.render(buf, gain);
             debug_assert_eq!(buf.len(), count, "effects add into the block, never resize it");
         }
@@ -1313,10 +1479,10 @@ mod tests {
     fn the_same_wall_time_gives_the_same_result_at_any_block_size() {
         let duck_after = |blocks: usize, block_ms: usize| {
             let mut gains = all_gains(0);
-            gains.set(EffectId::Engine, 100);
+            gains.set(EffectId::RoadBumps, 100);
             gains.set(EffectId::Airborne, 100);
             let mut mixer = Mixer::new(DEFAULT_CYLINDERS, 1.0, gains);
-            let aloft = Telemetry { airborne: true, ..running() };
+            let aloft = Telemetry { airborne: true, surface_roughness: 1.0, ..running() };
             run(&mut mixer, &aloft, blocks, block_ms);
             peak(&run(&mut mixer, &aloft, 20, 1))
         };
@@ -1346,19 +1512,19 @@ mod tests {
     #[test]
     fn going_airborne_quiets_the_road_but_not_an_impact() {
         let mut gains = all_gains(0);
-        gains.set(EffectId::Engine, 100);
+        gains.set(EffectId::RoadBumps, 100);
         gains.set(EffectId::Airborne, 100); // full duck depth
         gains.set(EffectId::Collision, 100);
 
-        let grounded = Telemetry { airborne: false, ..running() };
+        let grounded = Telemetry { airborne: false, surface_roughness: 1.0, ..running() };
         let mut mixer = Mixer::new(DEFAULT_CYLINDERS, 1.0, gains);
         let on_road = peak(&run(&mut mixer, &grounded, 400, 1));
         assert!(on_road > 0.1);
 
-        let aloft = Telemetry { airborne: true, ..running() };
+        let aloft = Telemetry { airborne: true, surface_roughness: 1.0, ..running() };
         run(&mut mixer, &aloft, 400, 1); // let the duck ramp in
         let flying = peak(&run(&mut mixer, &aloft, 200, 1));
-        assert!(flying < on_road * 0.1, "engine still audible aloft: {flying} vs {on_road}");
+        assert!(flying < on_road * 0.1, "road still audible aloft: {flying} vs {on_road}");
 
         // A landing is a transient and must survive the duck.
         let landing = Telemetry { airborne: true, impact_g: 10.0, ..running() };
@@ -1472,4 +1638,146 @@ mod tests {
         g.set(EffectId::Engine, 250);
         assert_eq!(g.get(EffectId::Engine), 100);
     }
+
+    #[test]
+    fn fh6_engine_adapts_cylinders_load_and_boost_with_config_fallback() {
+        use crate::telemetry::VehicleTelemetry;
+        let mut engine = EnginePulse::new(6, 1.0);
+        let mut tel = running();
+        tel.vehicle = Some(VehicleTelemetry {
+            cylinders: Some(4), torque_nm: Some(0.0), power_w: Some(0.0),
+            ..Default::default()
+        });
+        engine.update(&tel, 400.0);
+        assert_eq!(engine.note.cylinders, 4);
+        let mut quiet = vec![0.0; SAMPLE_RATE_HZ as usize];
+        engine.render(&mut quiet, 1.0);
+        let low_load = engine.note.throttle;
+        let v = tel.vehicle.as_mut().unwrap();
+        v.cylinders = Some(8);
+        v.torque_nm = Some(600.0);
+        v.power_w = Some(300_000.0);
+        engine.update(&tel, 400.0);
+        assert_eq!(engine.note.cylinders, 8);
+        assert!(engine.note.throttle > low_load);
+        let loaded = engine.note.throttle;
+        tel.vehicle.as_mut().unwrap().boost_psi = Some(20.0);
+        engine.update(&tel, 400.0);
+        assert!(engine.note.throttle > loaded);
+        let mut loud = vec![0.0; SAMPLE_RATE_HZ as usize];
+        engine.render(&mut loud, 1.0);
+        assert!(peak(&loud) > peak(&quiet));
+        assert_ne!(loud, quiet);
+        tel.vehicle.as_mut().unwrap().cylinders = None;
+        engine.update(&tel, 50.0);
+        assert_eq!(engine.note.cylinders, 6);
+        tel.vehicle = None;
+        engine.update(&tel, 50.0);
+        assert_eq!(engine.note.throttle, tel.throttle);
+        assert_eq!(engine.note.cylinders, 6);
+    }
+
+    #[test]
+    fn airborne_does_not_mute_the_engine() {
+        let mut gains = only(EffectId::Engine, 100);
+        gains.set(EffectId::Airborne, 100);
+        let mut ground = Mixer::new(4, 0.35, gains);
+        let mut flight = Mixer::new(4, 0.35, gains);
+        let tel = running();
+        let aloft = Telemetry { airborne: true, ..tel };
+        assert_eq!(run(&mut ground, &tel, 10, 50), run(&mut flight, &aloft, 10, 50));
+    }
+
+    #[test]
+    fn water_settles_and_suspension_does_not_retrigger_held_telemetry() {
+        for id in [EffectId::Water, EffectId::Suspension] {
+            let mut mixer = Mixer::new(4, 0.35, only(id, 100));
+            let event = Telemetry { water_level: 1.0, suspension_bump: 1.0, ..running() };
+            assert!(peak(&run(&mut mixer, &event, 100, 1)) > 0.01);
+            let quiet = if id == EffectId::Water { running() } else { event };
+            run(&mut mixer, &quiet, 1000, 1);
+            assert!(peak(&run(&mut mixer, &quiet, 50, 1)) < 0.00001);
+        }
+    }
+
+    #[test]
+    fn landing_survives_road_bumps_and_held_packets_without_retriggering() {
+        use crate::telemetry::LandingEvent;
+        let landed = Telemetry {
+            suspension_bump: 1.0, suspension_event: Some(1),
+            landing_event: Some(LandingEvent { sequence: 1, amount: 1.0 }),
+            ..running()
+        };
+        let mut actual = Suspension::default();
+        let mut reference = Suspension::default();
+        for effect in [&mut actual, &mut reference] { effect.update(&landed, 10.0); }
+        let mut a = vec![0.0; 400];
+        let mut b = vec![0.0; 400];
+        actual.render(&mut a, 0.3);
+        reference.render(&mut b, 0.3);
+        assert_eq!(a, b);
+        assert!(peak(&a) <= 0.375);
+        // Compression after contact must not replace the longer landing cue.
+        actual.update(&Telemetry { suspension_event: Some(2), ..landed }, 10.0);
+        a.fill(0.0); b.fill(0.0);
+        actual.render(&mut a, 0.3);
+        reference.render(&mut b, 0.3);
+        assert_eq!(a, b);
+        assert!(peak(&a) > 0.05, "landing must remain distinct after 100 ms");
+        for _ in 0..10 {
+            actual.update(&Telemetry { suspension_event: Some(2), ..landed }, 100.0);
+            a.fill(0.0); actual.render(&mut a, 0.3);
+        }
+        assert_eq!(peak(&a), 0.0, "held touchdown must expire");
+        // Equal-strength next touchdown is a separate event.
+        actual.update(&Telemetry {
+            landing_event: Some(LandingEvent { sequence: 2, amount: 1.0 }), ..landed
+        }, 10.0);
+        a.fill(0.0); actual.render(&mut a, 0.3);
+        assert!(peak(&a) > 0.1);
+        // A newly attached renderer must not replay an expired event.
+        let mut late = Suspension::default();
+        late.update(&Telemetry {
+            landing_event: Some(LandingEvent { sequence: 2, amount: 0.0 }),
+            suspension_bump: 0.0, ..landed
+        }, 10.0);
+        a.fill(0.0); late.render(&mut a, 0.3);
+        assert_eq!(peak(&a), 0.0);
+    }
+
+    #[test]
+    fn ordinary_suspension_keeps_its_existing_waveform() {
+        let mut effect = Suspension::default();
+        let mut reference = Burst::default();
+        effect.update(&Telemetry { suspension_bump: 0.5, ..running() }, 10.0);
+        reference.fire(0.3, 70.0, 35.0, 160.0);
+        let mut actual = vec![0.0; 1000];
+        let mut expected = vec![0.0; 1000];
+        effect.render(&mut actual, 1.0);
+        reference.render(&mut expected, 1.0);
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn new_vehicle_or_long_gap_cannot_play_the_previous_cars_shift() {
+        use crate::telemetry::VehicleTelemetry;
+        let mut mixer = Mixer::new(4, 0.35, only(EffectId::GearShift, 100));
+        let first = Telemetry { gear: 1, vehicle: Some(VehicleTelemetry {
+            car_id: 1, timestamp_ms: 10, ..Default::default()
+        }), ..running() };
+        assert_eq!(peak(&run(&mut mixer, &first, 1, 1)), 0.0);
+        let second = Telemetry { gear: 2, vehicle: Some(VehicleTelemetry {
+            car_id: 1, timestamp_ms: 30, ..Default::default()
+        }), ..running() };
+        assert!(peak(&run(&mut mixer, &second, 20, 1)) > 0.1);
+        let changed = Telemetry { gear: 1, vehicle: Some(VehicleTelemetry {
+            car_id: 2, timestamp_ms: 50, ..Default::default()
+        }), ..running() };
+        assert_eq!(peak(&run(&mut mixer, &changed, 50, 1)), 0.0);
+        let resumed = Telemetry { gear: 5, vehicle: Some(VehicleTelemetry {
+            car_id: 2, timestamp_ms: 1000, ..Default::default()
+        }), ..running() };
+        assert_eq!(peak(&run(&mut mixer, &resumed, 50, 1)), 0.0);
+    }
+
 }

@@ -192,19 +192,19 @@ fn a_gain_the_frontend_writes_is_the_gain_the_daemon_reads() {
 
     logi_wheel_core::tfsim::set_effects_in(&path, true).unwrap();
     for (i, id) in EffectId::ALL.into_iter().enumerate() {
-        logi_wheel_core::tfsim::set_effect_gain_in(&path, id.key(), (i as u8) * 9 + 5).unwrap();
+        logi_wheel_core::tfsim::set_effect_gain_in(&path, id.key(), (i as u8) * 7 + 5).unwrap();
     }
 
     let seen = Config::load_from(&path);
     assert!(seen.effects);
     for (i, id) in EffectId::ALL.into_iter().enumerate() {
-        assert_eq!(seen.effect_gains.get(id), (i as u8) * 9 + 5, "{}", id.key());
+        assert_eq!(seen.effect_gains.get(id), (i as u8) * 7 + 5, "{}", id.key());
     }
 
     // And the front-end reads back what it wrote.
     let mirrored = logi_wheel_core::tfsim::Config::load_from(&path);
     for (i, id) in EffectId::ALL.into_iter().enumerate() {
-        assert_eq!(mirrored.effect_gains.get(id.key()), (i as u8) * 9 + 5, "{}", id.key());
+        assert_eq!(mirrored.effect_gains.get(id.key()), (i as u8) * 7 + 5, "{}", id.key());
     }
 }
 

@@ -2956,7 +2956,7 @@ mod tests {
             .filter(|r| !r.fed)
             .map(|r| r.key.to_string())
             .collect();
-        assert_eq!(unfed, ["airborne", "collision", "drs"]);
+        assert_eq!(unfed, ["drs"]);
     }
 
     #[test]

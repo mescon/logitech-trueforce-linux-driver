@@ -1001,6 +1001,18 @@ export component Setup inherits Rectangle {
                             color: Theme.muted-text-color;
                         }
                     }
+                    Text {
+                        text: "Strength multiplies: master × game percentage × individual effect level. For example, 30% master × 100% for a game gives 30%; 30% × 33% gives 9.9%. Individual effect levels apply across simulated-TrueForce games.";
+                        font-size: 11px;
+                        color: Theme.muted-text-color;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: "After changing these settings, restart the background helper with Stop, then Start, to apply them.";
+                        font-size: 11px;
+                        color: Theme.muted-text-color;
+                        wrap: word-wrap;
+                    }
                     HorizontalLayout {
                         spacing: 8px;
                         Text {
@@ -1027,7 +1039,7 @@ export component Setup inherits Rectangle {
                         }
                     }
                     Text {
-                        text: "Rev rate is how fast the felt engine buzz rises with the revs; 100% tracks the engine speed.";
+                        text: "Rev rate changes the felt firing rate. FH6 uses the car’s reported cylinder count and engine load; configured cylinders remain the fallback for sources without that data.";
                         font-size: 11px;
                         color: Theme.muted-text-color;
                         wrap: word-wrap;
