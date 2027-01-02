@@ -2949,15 +2949,14 @@ mod tests {
 
     #[test]
     fn the_layers_no_source_feeds_are_marked_as_such() {
-        // These are the rows that carry the explanatory note in the UI. If a
-        // decoder later starts supplying one, this test is the reminder to
-        // flip the flag so the note stops lying.
+        // These rows are shown as unsupported in the UI. If a decoder starts
+        // supplying one, update this list along with its flag and source note.
         let unfed: Vec<String> = setup_effects(&tfsim::Config::default())
             .iter()
             .filter(|r| !r.fed)
             .map(|r| r.key.to_string())
             .collect();
-        assert_eq!(unfed, ["road_bumps", "airborne", "collision", "drs"]);
+        assert_eq!(unfed, ["airborne", "collision", "drs"]);
     }
 
     #[test]
@@ -2985,7 +2984,7 @@ mod tests {
             // the reader nothing they can act on.
             let n = row.note.to_string();
             assert!(
-                n.contains("BeamNG") || n.contains("No game"),
+                n.contains("BeamNG") || n.contains("Forza Horizon 6") || n.contains("No game"),
                 "{}'s note names no source: {n}",
                 row.key
             );
