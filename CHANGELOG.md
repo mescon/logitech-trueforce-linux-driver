@@ -17,6 +17,9 @@ reports surface rumble on ordinary surfaces too, and the daemon now uses it,
 with the same speed scaling and intensity setting as before. The Road surface
 row on the Setup page is marked as supported and names the game.
 
+**Security fix in a dependency.** `zbus` moves to 5.19.3 for
+RUSTSEC-2026-0752.
+
 ## 0.43.8 - 2026-12-30
 
 **Assetto Corsa EVO and Competizione no longer stutter under the launcher.**
