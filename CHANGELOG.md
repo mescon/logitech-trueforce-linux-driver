@@ -7,6 +7,16 @@ the contract is "it works on RS50 and G Pro as listed here".
 
 ## Unreleased
 
+**Forza Horizon 6: first gear and neutral are read correctly.** Forward gears
+keep their numbers, the value 11 is neutral and 0 is reverse. The shift from
+first to second now gives the full gear change thump, and going into or out
+of neutral gives the gentler one (#185).
+
+**Forza Horizon 6: road texture no longer needs a rumble strip.** The game
+reports surface rumble on ordinary surfaces too, and the daemon now uses it,
+with the same speed scaling and intensity setting as before. The Road surface
+row on the Setup page is marked as supported and names the game.
+
 **Security fix in a dependency.** `zbus` moves to 5.19.3 for
 RUSTSEC-2026-0752.
 

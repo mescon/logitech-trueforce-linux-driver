@@ -162,8 +162,8 @@ pub const EFFECTS: &[Effect] = &[
         label: "Road surface",
         blurb: "Texture from the road, rising with speed.",
         default_gain: 40,
-        fed: false,
-        note: "No game we read sends this yet, so it stays silent.",
+        fed: true,
+        note: "Forza Horizon 6 supplies surface rumble, including off rumble strips; other current decoders leave this silent.",
     },
     Effect {
         key: "airborne",
