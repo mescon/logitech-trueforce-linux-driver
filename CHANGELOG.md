@@ -5,6 +5,11 @@ changes to the sysfs surface, minor versions add supported wheels or
 new attributes, patch versions are bug fixes and documentation. Pre-1.0
 the contract is "it works on RS50 and G Pro as listed here".
 
+## Unreleased
+
+**Security fix in a dependency.** `zbus` moves to 5.19.3 for
+RUSTSEC-2026-0752.
+
 ## 0.43.8 - 2026-12-30
 
 **Assetto Corsa EVO and Competizione no longer stutter under the launcher.**
