@@ -319,6 +319,24 @@ module_param(g923_xbox_dd_engine, bool, 0444);
 MODULE_PARM_DESC(g923_xbox_dd_engine,
 	"Experimental: drive the G923 Xbox edition's force feedback from this driver's own engine, so simulated TrueForce can carry the force instead of silencing it (N, default).");
 
+/*
+ * Pass on at most one joystick input report per this many microseconds
+ * from a direct-drive wheel's interface 0. Off by default.
+ *
+ * Wine's DirectInput reads such a device in a loop that keeps the
+ * device's lock until a read finds nothing queued. A wheel under force
+ * reports every millisecond, and on a machine whose Wine server is busy
+ * the loop then never finds the queue empty: every other reader of the
+ * wheel's state waits, measured at up to 0.9 s (issue #121). Fewer
+ * reports let the loop drain. The force engine still sees every report
+ * (hidpp_dd_track_wheel_pos), so condition effects keep their 1 kHz
+ * position; only evdev and hidraw readers get the slower stream.
+ */
+static unsigned int input_report_min_us;
+module_param(input_report_min_us, uint, 0644);
+MODULE_PARM_DESC(input_report_min_us,
+	"Experimental: pass on at most one joystick input report per this many microseconds from a direct-drive wheel (0 = every report, default). 2000 halves the usual 1 kHz. For games under Wine whose steering freezes briefly (#121).");
+
 static bool stream_yield = true;
 module_param(stream_yield, bool, 0644);
 MODULE_PARM_DESC(stream_yield,
@@ -550,6 +568,21 @@ struct hidpp_device {
 	 * parse those frames as HID++ - see the comment there.
 	 */
 	bool no_hidpp_reports;
+	/*
+	 * input_report_min_us: the newest held-back joystick report, and the
+	 * timer that delivers it if the wheel then goes quiet. Without the
+	 * timer a button release that arrives inside the interval, followed
+	 * by a still wheel, would never be reported. Interface 0 of a
+	 * direct-drive wheel only; pace_ready is false everywhere else.
+	 */
+	spinlock_t pace_lock;
+	struct hrtimer pace_timer;
+	ktime_t pace_last;
+	bool pace_ready;
+	bool pace_injecting;
+	bool pace_stopped;
+	u8 pace_len;
+	u8 pace_buf[64];
 	/*
 	 * Rev-light strip for wheels on the g920 path (the G923 Xbox
 	 * edition), which reach neither the DD path's wheel_rev_level nor
@@ -18994,6 +19027,111 @@ static struct hidpp_dd_ff_data *hidpp_dd_find_ff_data(struct hid_device *hdev)
 	return NULL;
 }
 
+/*
+ * Deliver the held-back joystick report once the interval has passed and
+ * no newer report took its place.
+ *
+ * hid_input_report() takes the core's input lock with a trylock. If a
+ * report from the wheel is being processed at this very moment the call
+ * fails, and that is fine: the report in progress is newer than ours.
+ * The reverse loss is possible too (a report arriving during these few
+ * microseconds is refused by the core), and is why this option is off
+ * by default.
+ */
+static enum hrtimer_restart hidpp_dd_pace_timer(struct hrtimer *t)
+{
+	struct hidpp_device *hidpp = container_of(t, struct hidpp_device,
+						  pace_timer);
+	u8 buf[sizeof(hidpp->pace_buf)];
+	unsigned long flags;
+	u8 len;
+
+	spin_lock_irqsave(&hidpp->pace_lock, flags);
+	len = hidpp->pace_len;
+	if (!len || hidpp->pace_stopped) {
+		spin_unlock_irqrestore(&hidpp->pace_lock, flags);
+		return HRTIMER_NORESTART;
+	}
+	memcpy(buf, hidpp->pace_buf, len);
+	hidpp->pace_len = 0;
+	hidpp->pace_last = ktime_get();
+	hidpp->pace_injecting = true;
+	spin_unlock_irqrestore(&hidpp->pace_lock, flags);
+
+	hid_input_report(hidpp->hid_dev, HID_INPUT_REPORT, buf, len, 1);
+
+	spin_lock_irqsave(&hidpp->pace_lock, flags);
+	hidpp->pace_injecting = false;
+	spin_unlock_irqrestore(&hidpp->pace_lock, flags);
+	return HRTIMER_NORESTART;
+}
+
+static void hidpp_dd_pace_init(struct hidpp_device *hidpp)
+{
+	spin_lock_init(&hidpp->pace_lock);
+	hidpp_dd_hrtimer_setup(&hidpp->pace_timer, hidpp_dd_pace_timer,
+			       CLOCK_MONOTONIC, HRTIMER_MODE_REL_SOFT);
+	hidpp->pace_last = ktime_get();
+	hidpp->pace_ready = true;
+}
+
+/* Before hid_hw_stop(): nothing may be delivered to a stopped device. */
+static void hidpp_dd_pace_stop(struct hidpp_device *hidpp)
+{
+	unsigned long flags;
+
+	if (!hidpp->pace_ready)
+		return;
+	spin_lock_irqsave(&hidpp->pace_lock, flags);
+	hidpp->pace_stopped = true;
+	hidpp->pace_len = 0;
+	spin_unlock_irqrestore(&hidpp->pace_lock, flags);
+	hrtimer_cancel(&hidpp->pace_timer);
+}
+
+/*
+ * True if this joystick report is to be held back: it came sooner after
+ * the last one passed on than input_report_min_us allows. The newest
+ * held report replaces any older one, and the timer delivers it unless
+ * a later report gets through first.
+ */
+static bool hidpp_dd_pace_hold(struct hidpp_device *hidpp, const u8 *data,
+			       int size)
+{
+	unsigned int min_us = READ_ONCE(input_report_min_us);
+	unsigned long flags;
+	ktime_t now;
+	s64 since;
+	bool hold = false;
+
+	if (!min_us || !hidpp->pace_ready || size <= 0 ||
+	    size > (int)sizeof(hidpp->pace_buf))
+		return false;
+	/* A second is far more than any use of this needs. */
+	min_us = min(min_us, 1000000U);
+
+	spin_lock_irqsave(&hidpp->pace_lock, flags);
+	if (hidpp->pace_injecting || hidpp->pace_stopped)
+		goto out;	/* our own delivery, or teardown */
+	now = ktime_get();
+	since = ktime_us_delta(now, hidpp->pace_last);
+	if (since >= min_us) {
+		hidpp->pace_last = now;
+		hidpp->pace_len = 0;	/* this one is newer than the held one */
+		goto out;
+	}
+	memcpy(hidpp->pace_buf, data, size);
+	hidpp->pace_len = size;
+	if (!hrtimer_active(&hidpp->pace_timer))
+		hrtimer_start(&hidpp->pace_timer,
+			      ns_to_ktime((min_us - since) * NSEC_PER_USEC),
+			      HRTIMER_MODE_REL_SOFT);
+	hold = true;
+out:
+	spin_unlock_irqrestore(&hidpp->pace_lock, flags);
+	return hold;
+}
+
 static int hidpp_raw_event(struct hid_device *hdev, struct hid_report *report,
 		u8 *data, int size)
 {
@@ -19103,8 +19241,15 @@ static int hidpp_raw_event(struct hid_device *hdev, struct hid_report *report,
 	    hid_is_usb(hdev)) {
 		struct usb_interface *intf = to_usb_interface(hdev->dev.parent);
 
-		if (intf->cur_altsetting->desc.bInterfaceNumber == 0)
+		if (intf->cur_altsetting->desc.bInterfaceNumber == 0) {
 			hidpp_dd_track_wheel_pos(hidpp, report, data, size);
+			/*
+			 * A negative return makes the HID core drop the
+			 * report before evdev and hidraw see it.
+			 */
+			if (hidpp_dd_pace_hold(hidpp, data, size))
+				return -1;
+		}
 	}
 
 	return 0;
@@ -19656,7 +19801,12 @@ static bool hidpp_application_equals(struct hid_device *hdev,
  */
 static int hidpp_dd_minimal_probe(struct hid_device *hdev)
 {
+	struct hidpp_device *hidpp = hid_get_drvdata(hdev);
 	int ret;
+
+	/* Before hid_hw_start: reports can arrive as soon as it returns. */
+	if (hidpp)
+		hidpp_dd_pace_init(hidpp);
 
 	/*
 	 * Install the PID ll_driver override here, between hid_parse (which
@@ -20117,8 +20267,10 @@ static void hidpp_remove(struct hid_device *hdev)
 	 * was off or this isn't interface 0. pid_state is only populated
 	 * on interface 0, so the check is self-guarding.
 	 */
-	if (hidpp)
+	if (hidpp) {
 		hidpp_dd_pid_uninstall(hdev);
+		hidpp_dd_pace_stop(hidpp);
+	}
 
 	/* Take the rev LEDs down before anything else can go away. */
 	hidpp_g923_rev_remove(hdev);

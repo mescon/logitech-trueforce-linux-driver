@@ -5,6 +5,15 @@ changes to the sysfs surface, minor versions add supported wheels or
 new attributes, patch versions are bug fixes and documentation. Pre-1.0
 the contract is "it works on RS50 and G Pro as listed here".
 
+## Unreleased
+
+**New experimental module option `input_report_min_us`.** On an RS50 or G PRO
+it passes on at most one joystick report per this many microseconds, so
+`2000` halves the usual 1000 reports a second. It is off by default. It is
+for games under Wine whose steering still freezes for a moment with
+TrueForce on: Wine keeps the wheel locked while reports are waiting, and
+fewer reports let it catch up (#121).
+
 ## 0.43.8 - 2026-12-30
 
 **Assetto Corsa EVO and Competizione no longer stutter under the launcher.**
