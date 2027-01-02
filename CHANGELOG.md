@@ -14,6 +14,9 @@ for games under Wine whose steering still freezes for a moment with
 TrueForce on: Wine keeps the wheel locked while reports are waiting, and
 fewer reports let it catch up (#121).
 
+**Security fix in a dependency.** `zbus` moves to 5.19.3 for
+RUSTSEC-2026-0752.
+
 ## 0.43.8 - 2026-12-30
 
 **Assetto Corsa EVO and Competizione no longer stutter under the launcher.**
