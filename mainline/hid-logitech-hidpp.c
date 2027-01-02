@@ -19042,7 +19042,7 @@ static enum hrtimer_restart hidpp_dd_pace_timer(struct hrtimer *t)
 {
 	struct hidpp_device *hidpp = container_of(t, struct hidpp_device,
 						  pace_timer);
-	u8 buf[sizeof(hidpp->pace_buf)];
+	u8 buf[sizeof(hidpp->pace_buf)] = {};
 	unsigned long flags;
 	u8 len;
 
@@ -19095,7 +19095,8 @@ static void hidpp_dd_pace_stop(struct hidpp_device *hidpp)
  * held report replaces any older one, and the timer delivers it unless
  * a later report gets through first.
  */
-static bool hidpp_dd_pace_hold(struct hidpp_device *hidpp, const u8 *data,
+static bool hidpp_dd_pace_hold(struct hidpp_device *hidpp,
+			       struct hid_report *report, const u8 *data,
 			       int size)
 {
 	unsigned int min_us = READ_ONCE(input_report_min_us);
@@ -19104,8 +19105,14 @@ static bool hidpp_dd_pace_hold(struct hidpp_device *hidpp, const u8 *data,
 	s64 since;
 	bool hold = false;
 
+	/*
+	 * Only a complete report is held. The HID core reads a report's
+	 * full declared length from whatever buffer it is handed, so a
+	 * short one re-delivered from our copy would be read past its end.
+	 */
 	if (!min_us || !hidpp->pace_ready || size <= 0 ||
-	    size > (int)sizeof(hidpp->pace_buf))
+	    size > (int)sizeof(hidpp->pace_buf) ||
+	    size < (int)hid_report_len(report))
 		return false;
 	/* A second is far more than any use of this needs. */
 	min_us = min(min_us, 1000000U);
@@ -19247,7 +19254,7 @@ static int hidpp_raw_event(struct hid_device *hdev, struct hid_report *report,
 			 * A negative return makes the HID core drop the
 			 * report before evdev and hidraw see it.
 			 */
-			if (hidpp_dd_pace_hold(hidpp, data, size))
+			if (hidpp_dd_pace_hold(hidpp, report, data, size))
 				return -1;
 		}
 	}
